@@ -1191,7 +1191,7 @@ if (isSupplierField) {
 
           {/* Supplier's List Field with file upload functionality */}
           <TableCell>
-            <Box display="flex" alignItems="center">
+            <Box display="flex" alignItems="center" >
               {/* Hidden file input */}
               <input
                 id={`file-upload-${index}-${section}`}
@@ -1476,7 +1476,7 @@ if (isSupplierField) {
                     {tableHeaders.map((head, idx) => (
                       <TableCell
                         key={idx}
-                        sx={{ color: '#333', backgroundColor: '#f5f5f5', fontWeight: 'medium' }}
+                        sx={{ color: '#333', backgroundColor: '#f5f5f5', fontWeight: 'medium' ,minWidth: "90px"}}
                       >
                         {head}
                       </TableCell>
