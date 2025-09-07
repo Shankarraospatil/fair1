@@ -181,6 +181,8 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
     } else {
       setError('Unsupported file type. Please select an image or a PDF.');
     }
+    e.target.value = "";
+  
   };
 
   const onDocumentLoadSuccess = useCallback(({ numPages }) => {
@@ -1520,7 +1522,7 @@ if (isSupplierField) {
 
         <Stack direction="row" spacing={2} justifyContent="flex-end" mt={4}>
           <Button
-            variant="outlined"
+            variant="countained"
             onClick={handleGoToForm1}
             sx={{
               backgroundColor: '#fff',
