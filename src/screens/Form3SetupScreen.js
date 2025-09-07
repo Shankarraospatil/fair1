@@ -1262,12 +1262,11 @@ const [ipsLoading, setIpsLoading] = useState(false);
           variant="outlined"
           onClick={generateExcel}
           sx={{
-            color: '#4caf50',
-            borderColor: '#4caf50',
-            '&:hover': {
-              backgroundColor: '#4caf50',
-              color: 'white'
-            }
+            backgroundColor: '#1976d2',
+              color: 'white',
+              '&:hover': {
+                backgroundColor: '#1565c0',
+              },
           }}
         >
           Download
@@ -1277,12 +1276,12 @@ const [ipsLoading, setIpsLoading] = useState(false);
      variant="outlined"
      onClick={goToForm2}
      sx={{
-       color: '#2196f3',
-       borderColor: '#2196f3',
-       '&:hover': {
-         backgroundColor: '#2196f3',
-         color: 'white'
-       }
+      backgroundColor: '#fff',
+      color: '#1976d2',
+      borderColor: '#1976d2',
+      '&:hover': {
+        backgroundColor: '#e3f2fd',
+      },
      }}
    >
      Go to Form 2
@@ -1290,12 +1289,11 @@ const [ipsLoading, setIpsLoading] = useState(false);
         <Button
           variant="outlined"
           sx={{
-            color: '#2196f3',
-            borderColor: '#2196f3',
-            '&:hover': {
-              backgroundColor: '#2196f3',
-              color: 'white'
-            }
+            backgroundColor: '#1976d2',
+              color: 'white',
+              '&:hover': {
+                backgroundColor: '#1565c0',
+              },
           }}
         >
           Submit
