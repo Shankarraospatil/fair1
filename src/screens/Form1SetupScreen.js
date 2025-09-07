@@ -2023,7 +2023,7 @@ export default function Form1SetupScreen() {
                     {showRawText ? 'Hide Extracted Text' : 'Show Extracted Text'}
                   </Button>
                   <Box>
-                    <Button variant="contained" onClick={handlePdfExport}>
+                    <Button variant="contained" onClick={handlePdfExport} sx={{ mr: 2}}>
                       Download PDF
                     </Button>
                     <Button variant="contained" color="primary" onClick={handleSave} sx={{ mr: 2 }}>
@@ -2035,7 +2035,14 @@ export default function Form1SetupScreen() {
                     <Button
                       variant="countained"
                       onClick={handleGoToUpload}
-                      sx={{ ml: 2 }}
+                      sx={{ ml: 2,
+                        backgroundColor: '#fff',
+              color: '#1976d2',
+              borderColor: '#1976d2',
+              '&:hover': {
+                backgroundColor: '#e3f2fd',
+              },
+                       }}
                     >
                       Go to Upload Files
                     </Button>
