@@ -9,6 +9,11 @@ import {
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
+import ZoomOutIcon from "@mui/icons-material/ZoomOut";
+import ZoomInIcon from "@mui/icons-material/ZoomIn";
+import RotateLeftIcon from "@mui/icons-material/RotateLeft";
+import RotateRightIcon from "@mui/icons-material/RotateRight";
+import RestartAltIcon from "@mui/icons-material/RestartAlt";
 
 import MicIcon from '@mui/icons-material/Mic';
 import CameraAltIcon from '@mui/icons-material/CameraAlt';
@@ -33,7 +38,7 @@ const processSpokenText = (text) =>
     .replace(/\band\b/gi, '')
     .trim();
 
-const SmartTextField = React.memo(({ label, name, formData, setField, multiline, rows }) => {
+const SmartTextField = React.memo(({ label, name, formData, setField, multiline, rows, allowSnapshot }) => {
   const [showIcons, setShowIcons] = useState(false);
   const fileRef = useRef(null);
   const [imageSrc, setImageSrc] = useState(null);
@@ -49,8 +54,30 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
   const [numPages, setNumPages] = useState(null);
   const [pageNumber, setPageNumber] = useState(1);
   const [isPdfWorkerLoaded, setIsPdfWorkerLoaded] = useState(false);
-  const [rotation, setRotation] = useState(0);
+  const [imgZoom, setImgZoom] = useState(1);
+  const [imgRotation, setImgRotation] = useState(0);
+  const [pdfScale, setPdfScale] = useState(1.2);
+  const [pdfRotation, setPdfRotation] = useState(0);
   
+  const isExtractButtonDisabled = !crop?.width || !crop?.height;
+
+  let textValue = "";
+let snapshotValue = null;
+
+if (allowSnapshot) {
+  if (typeof formData === "object") {
+    textValue = formData.text || "";
+    snapshotValue = formData.snapshot || null;
+  } else if (typeof formData === "string" && formData.startsWith("data:image")) {
+    snapshotValue = formData;
+  } else {
+    textValue = formData || "";
+  }
+} else {
+  textValue = formData || "";
+}
+
+
   useEffect(() => {
     pdfjs.GlobalWorkerOptions.workerSrc =
       `//cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js`;
@@ -67,7 +94,19 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
     recognition.lang = 'en-US';
     recognition.onresult = (ev) => {
       const processed = processSpokenText(ev.results[0][0].transcript || '');
-      setField(name, processed);
+// ✅ Append voice result
+if (allowSnapshot) {
+  // GD&T field → keep both text & snapshot
+  setField(name, {
+    ...(typeof formData === "object" ? formData : { snapshot: null }),
+    text: ((typeof formData === "object" ? formData.text : formData) || "") + " " + processed
+  });
+} else {
+  // Normal fields → just plain text
+  setField(name, (formData || "") + " " + processed);
+}
+
+
     };
     recognition.onerror = (ev) => {
       setSpeechError('Speech recognition error: ' + (ev.error || 'unknown'));
@@ -91,19 +130,28 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
       }
       setPdfSrc(file);
       setPdfDialogOpen(true);
-      setRotation(0);
       setCrop(undefined);
+      setPdfScale(1.2);
+      setPdfRotation(0);
     } else if (file.type.startsWith('image/')) {
       const reader = new FileReader();
       reader.onload = (event) => {
         setImageSrc(event.target.result);
         setOpen(true);
         setCrop(undefined);
+        setImgZoom(1);
+        setImgRotation(0);
+      };
+            reader.onerror = (err) => {
+        console.error('FileReader error:', err);
+        setError('Failed to read the image file.');
       };
       reader.readAsDataURL(file);
     } else {
       setError('Unsupported file type. Please select an image or PDF.');
     }
+      // ✅ Important: reset file input so same file can be re-selected
+  e.target.value = "";
   };
 
   const onDocumentLoadSuccess = ({ numPages }) => {
@@ -112,6 +160,15 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
     setError(null);
     setCrop(undefined);
   };
+    const onDocumentLoadError = useCallback((error) => {
+      console.error('Failed to load PDF document:', error);
+      setError('Failed to load PDF file. The file may be corrupted or invalid.');
+      setPdfSrc(null);
+    }, []);
+  
+    const onPageRenderSuccess = useCallback(() => {
+      setCrop(undefined);
+    }, []);
   
 
 
@@ -130,14 +187,10 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
     });
 
   const handlePdfCropComplete = async () => {
-    if (!pageRef.current || !crop?.width || !crop?.height) {
-      setPdfDialogOpen(false);
-      return;
-    }
-    setPdfDialogOpen(false);
+    if (!pageRef.current || !crop?.width || !crop?.height) return;
+
     setLoading(true);
     setError(null);
-
     try {
       const canvas = pageRef.current;
       const scaleX = canvas.width / canvas.clientWidth;
@@ -158,134 +211,345 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
         croppedCanvas.height
       );
 
-      const croppedImageBlob = await toBlobAsync(croppedCanvas);
-      const formData = new FormData();
-      formData.append('cropped_image', croppedImageBlob, 'cropped.jpg');
-      const response = await axios.post('http://127.0.0.1:5000/api/ocr-image', formData);
-      setField(name, response.data.extracted_text || '');
-    } catch (err) {
-      setError(err.message || 'OCR failed.');
+      const croppedImageBlob = await toBlobAsync(croppedCanvas, 'image/jpeg', 0.9);
+      const requestFormData = new FormData();
+      requestFormData.append('cropped_image', croppedImageBlob, 'cropped.jpg');
+      const response = await axios.post('http://127.0.0.1:5000/api/ocr-image', requestFormData);
+      const extractedText = (response.data.extracted_text || '').trim();
+    if (allowSnapshot) {
+  // GD&T field → keep both text & snapshot
+  setField(name, {
+    ...(typeof formData === "object" ? formData : { snapshot: null }),
+    text: ((typeof formData === "object" ? formData.text : formData) || "") + " " + extractedText
+  });
+} else {
+  // Normal fields → just plain text
+  setField(name, (formData || "") + " " + extractedText);
+}
+
+
+    } catch (error) {
+      console.error('PDF OCR extraction failed:', error);
+      if (error.response) {
+        setError(`Server Error: ${error.response.status} - ${error.response.data.error || 'Unknown error'}`);
+      } else if (error.request) {
+        setError('Network Error: The backend server is not running or is unreachable.');
+      } else {
+        setError(error.message || 'An unexpected error occurred during the OCR process.');
+      }
     } finally {
       setLoading(false);
-      setPdfSrc(null);
       setCrop(undefined);
+      setPdfScale(1.2);
+      setPdfRotation(0);
     }
   };
 
-  const handleImageCropComplete = async () => {
-    if (!imgRef.current || !crop?.width || !crop?.height) {
-      setOpen(false);
-      setImageSrc(null);
-      return;
+    const rotateCanvas = (srcCanvas, degrees) => {
+    const out = document.createElement('canvas');
+    const ctx = out.getContext('2d');
+    const rad = (degrees % 360) * Math.PI / 180;
+
+    if (degrees % 180 === 0) {
+      out.width = srcCanvas.width;
+      out.height = srcCanvas.height;
+    } else {
+      out.width = srcCanvas.height;
+      out.height = srcCanvas.width;
     }
-    setOpen(false);
+
+    ctx.translate(out.width / 2, out.height / 2);
+    ctx.rotate(rad);
+    ctx.drawImage(srcCanvas, -srcCanvas.width / 2, -srcCanvas.height / 2);
+    return out;
+  };
+
+  const handleImageCropComplete = async () => {
+    if (!imgRef.current || !crop?.width || !crop?.height) return;
+
     setLoading(true);
     setError(null);
-
     try {
       const image = imgRef.current;
       const scaleX = image.naturalWidth / image.width;
       const scaleY = image.naturalHeight / image.height;
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(crop.width * scaleX);
-      canvas.height = Math.round(crop.height * scaleY);
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(
-        image,
-        crop.x * scaleX,
-        crop.y * scaleY,
-        crop.width * scaleX,
-        crop.height * scaleY,
-        0,
-        0,
-        canvas.width,
-        canvas.height
-      );
-      const croppedImageBlob = await toBlobAsync(canvas);
-      const formData = new FormData();
-      formData.append('cropped_image', croppedImageBlob, 'cropped.jpg');
-      const response = await axios.post('http://127.0.0.1:5000/api/ocr-image', formData);
-      setField(name, response.data.extracted_text || '');
-    } catch (err) {
-      setError(err.message || 'OCR failed.');
+const cropCanvas = document.createElement('canvas');
+cropCanvas.width = Math.round(crop.width * scaleX);
+cropCanvas.height = Math.round(crop.height * scaleY);
+const ctx = cropCanvas.getContext('2d');
+ctx.drawImage(
+  image,
+  crop.x * scaleX,
+  crop.y * scaleY,
+  crop.width * scaleX,
+  crop.height * scaleY,
+  0,
+  0,
+  cropCanvas.width,
+  cropCanvas.height
+);
+
+const finalCanvas = imgRotation ? rotateCanvas(cropCanvas, imgRotation) : cropCanvas;
+
+
+      const croppedImageBlob = await toBlobAsync(finalCanvas, 'image/jpeg', 0.9);
+      const requestFormData = new FormData();
+      requestFormData.append('cropped_image', croppedImageBlob, 'cropped.jpg');
+      const response = await axios.post('http://127.0.0.1:5000/api/ocr-image', requestFormData);
+      const extractedText = (response.data.extracted_text || '').trim();
+      if (allowSnapshot) {
+  // GD&T field → keep both text & snapshot
+  setField(name, {
+    ...(typeof formData === "object" ? formData : { snapshot: null }),
+    text: ((typeof formData === "object" ? formData.text : formData) || "") + " " + extractedText
+  });
+} else {
+  // Normal fields → just plain text
+  setField(name, (formData || "") + " " + extractedText);
+}
+
+
+    } catch (error) {
+      console.error('OCR extraction failed:', error);
+      if (error.response) {
+        setError(`Server Error: ${error.response.status} - ${error.response.data.error || 'Unknown error'}`);
+      } else if (error.request) {
+        setError('Network Error: The backend server is not running or is unreachable.');
+      } else {
+        setError(error.message || 'An unexpected error occurred during the OCR process.');
+      }
     } finally {
       setLoading(false);
-      setImageSrc(null);
       setCrop(undefined);
+      setImgZoom(1);
+      setImgRotation(0);
     }
   };
 
-  return (
-    <>
-      <TextField
-        fullWidth size="small" label={label} value={formData || ''}
-        onChange={(e) => setField(name, e.target.value)}
-        onFocus={() => setShowIcons(true)}
-        onBlur={() => setTimeout(() => setShowIcons(false), 180)}
-        multiline={multiline} rows={rows}
-        InputProps={{
-          endAdornment: showIcons && (
-            <InputAdornment position="end">
-              <IconButton size="small" onMouseDown={(e) => e.preventDefault()} onClick={handleSpeechInput}>
-                <MicIcon sx={{ color: '#1976d2' }} />
-              </IconButton>
-              <IconButton size="small" onMouseDown={(e) => e.preventDefault()} onClick={handleCameraClick}>
-                <CameraAltIcon sx={{ color: '#1976d2' }} />
-              </IconButton>
-            </InputAdornment>
-          )
-        }}
-        disabled={loading}
-      />
+const handlePdfSnapshot = async () => {
+  if (!pageRef.current || !crop?.width || !crop?.height) {
+    setPdfDialogOpen(false);
+    return;
+  }
+
+  const canvas = pageRef.current;
+  const scaleX = canvas.width / canvas.clientWidth;
+  const scaleY = canvas.height / canvas.clientHeight;
+
+  const croppedCanvas = document.createElement('canvas');
+  croppedCanvas.width = Math.round(crop.width * scaleX);
+  croppedCanvas.height = Math.round(crop.height * scaleY);
+
+  const ctx = croppedCanvas.getContext('2d');
+  ctx.drawImage(
+    canvas,
+    Math.round(crop.x * scaleX),
+    Math.round(crop.y * scaleY),
+    Math.round(crop.width * scaleX),
+    Math.round(crop.height * scaleY),
+    0,
+    0,
+    croppedCanvas.width,
+    croppedCanvas.height
+  );
+
+  const snapshotUrl = croppedCanvas.toDataURL("image/png");
+
+  if (allowSnapshot) {
+    // ✅ Special handling for GD&T
+    setField(name, {
+      ...(typeof formData === "object" ? formData : { text: formData || "" }),
+      snapshot: snapshotUrl
+    });
+  } else {
+    // ✅ Other fields keep old behavior
+    setField(name, snapshotUrl);
+  }
+
+  setPdfDialogOpen(false);
+  setPdfSrc(null);
+  setCrop(undefined);
+};
+
+
+return (
+  <>
+    {snapshotValue && (
+      <Box sx={{ border: "1px solid #ccc", p: 1, textAlign: "center", mb: 1 }}>
+        <img
+          src={snapshotValue}
+          alt="GD&T Snapshot"
+          style={{ maxWidth: "100%", maxHeight: "120px", objectFit: "contain" }}
+        />
+      </Box>
+    )}
+
+    <TextField
+      fullWidth
+      size="small"
+      label={label}
+      value={textValue}
+      onChange={(e) =>
+        allowSnapshot
+          ? setField(name, { text: e.target.value, snapshot: snapshotValue })
+          : setField(name, e.target.value)
+      }
+      onFocus={() => setShowIcons(true)}
+      onBlur={() => setTimeout(() => setShowIcons(false), 180)}
+      multiline={multiline}
+      rows={rows}
+      InputProps={{
+        endAdornment: showIcons && (
+          <InputAdornment position="end">
+            <IconButton size="small" onMouseDown={(e) => e.preventDefault()} onClick={handleSpeechInput}>
+              <MicIcon sx={{ color: '#1976d2' }} />
+            </IconButton>
+            <IconButton size="small" onMouseDown={(e) => e.preventDefault()} onClick={handleCameraClick}>
+              <CameraAltIcon sx={{ color: '#1976d2' }} />
+            </IconButton>
+          </InputAdornment>
+        )
+      }}
+      disabled={loading}
+    />
+
+
+      
       <input
         ref={fileRef} type="file" accept="image/*, .pdf" capture="environment"
         style={{ display: 'none' }} onChange={onSelectFile}
       />
 
-      {/* Image crop */}
+      {/* Dialog for Image Cropping */}
       <Dialog open={open} onClose={() => { setOpen(false); setImageSrc(null); setCrop(undefined); }} maxWidth="md" fullWidth>
-        <DialogTitle>Crop Image for OCR</DialogTitle>
+        <DialogTitle>
+          Crop Image for OCR
+          {isExtractButtonDisabled && (
+            <Typography variant="caption" color="text.secondary" sx={{ ml: 2 }}>
+              Please select a crop area.
+            </Typography>
+          )}
+        </DialogTitle>
         <DialogContent dividers>
+          <Box sx={{ display: "flex", justifyContent: "center", gap: 2, mb: 2, flexWrap: "wrap" }}>
+            <Button startIcon={<ZoomOutIcon />} onClick={() => setImgZoom((z) => Math.max(0.5, +(z - 0.1).toFixed(2)))}>ZOOM OUT</Button>
+            <Button startIcon={<ZoomInIcon />} onClick={() => setImgZoom((z) => Math.min(3, +(z + 0.1).toFixed(2)))}>ZOOM IN</Button>
+            <Button startIcon={<RotateLeftIcon />} onClick={() => setImgRotation((r) => (r + 270) % 360)}>ROTATE -90°</Button>
+            <Button startIcon={<RotateRightIcon />} onClick={() => setImgRotation((r) => (r + 90) % 360)}>ROTATE +90°</Button>
+            <Button startIcon={<RestartAltIcon />} onClick={() => { setImgZoom(1); setImgRotation(0); }}>RESET</Button>
+          </Box>
           {imageSrc && (
-            <ReactCrop crop={crop} onChange={setCrop}>
-              <img ref={imgRef} src={imageSrc} alt="Crop" style={{ maxWidth: '100%' }} />
+            <ReactCrop crop={crop} onChange={(c) => setCrop(c)}>
+              <img
+                ref={imgRef}
+                src={imageSrc}
+                alt="Crop Me"
+                style={{ width: `${imgZoom * 100}%`, display: 'block' }}
+              />
             </ReactCrop>
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setOpen(false); setImageSrc(null); setCrop(undefined); }}>Cancel</Button>
-          <Button onClick={handleImageCropComplete} disabled={!crop?.width || !crop?.height} variant="contained">Extract Text</Button>
+          <Button onClick={() => { setOpen(false); setImageSrc(null); setCrop(undefined); }} color="secondary">
+            Cancel
+          </Button>
+          <Button
+            onClick={handleImageCropComplete}
+            color="primary"
+            variant="contained"
+            disabled={isExtractButtonDisabled}
+          >
+            Extract Text
+          </Button>
         </DialogActions>
       </Dialog>
 
-      {/* PDF crop with rotation */}
-      <Dialog open={pdfDialogOpen} onClose={() => { setPdfDialogOpen(false); setPdfSrc(null); setCrop(undefined); }} maxWidth="md" fullWidth>
-        <DialogTitle>Crop PDF for OCR</DialogTitle>
-        <DialogContent dividers>
-          <Box sx={{ mb: 2, display: 'flex', gap: 1, alignItems: 'center' }}>
-            <Button disabled={pageNumber <= 1} onClick={() => setPageNumber(p => p - 1)}>Prev</Button>
-            <Typography>Page {pageNumber} of {numPages}</Typography>
-            <Button onClick={() => setRotation(r => (r + 90) % 360)}>Rotate</Button>
-          </Box>
-          <ReactCrop crop={crop} onChange={setCrop}>
-            {pdfSrc && (
-              <Document file={pdfSrc} onLoadSuccess={onDocumentLoadSuccess}>
-                <Page
-                  pageNumber={pageNumber}
-                  rotate={rotation}
-                  renderTextLayer={false}
-                  renderAnnotationLayer={false}
-                  canvasRef={(el) => { if (el) pageRef.current = el; }}
-                />
-              </Document>
-            )}
-          </ReactCrop>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => { setPdfDialogOpen(false); setPdfSrc(null); setCrop(undefined); }}>Cancel</Button>
-          <Button onClick={handlePdfCropComplete} disabled={!crop?.width || !crop?.height} variant="contained">Extract Text</Button>
-        </DialogActions>
-      </Dialog>
+{/* PDF crop with zoom, rotate, reset, snapshot, extract */}
+<Dialog
+  open={pdfDialogOpen}
+  onClose={() => { setPdfDialogOpen(false); setPdfSrc(null); setCrop(undefined); }}
+  maxWidth="md"
+  fullWidth
+>
+  <DialogTitle>
+    Crop PDF for OCR
+    {isExtractButtonDisabled && (
+      <Typography variant="caption" color="text.secondary" sx={{ ml: 2 }}>
+        Please select a crop area.
+      </Typography>
+    )}
+  </DialogTitle>
+
+  <DialogContent dividers>
+    <Box sx={{ display: "flex", justifyContent: "center", gap: 2, mb: 2, flexWrap: "wrap" }}>
+      <Button disabled={pageNumber <= 1} onClick={() => setPageNumber((p) => p - 1)}>PREVIOUS</Button>
+      <Typography variant="body1" sx={{ alignSelf: "center" }}>
+        Page {pageNumber} of {numPages}
+      </Typography>
+      <Button disabled={pageNumber >= numPages} onClick={() => setPageNumber((p) => p + 1)}>NEXT</Button>
+
+      {/* Zoom controls */}
+      <Button startIcon={<ZoomOutIcon />} onClick={() => setPdfScale((s) => Math.max(0.5, +(s - 0.1).toFixed(2)))}>ZOOM OUT</Button>
+      <Button startIcon={<ZoomInIcon />} onClick={() => setPdfScale((s) => Math.min(3, +(s + 0.1).toFixed(2)))}>ZOOM IN</Button>
+
+      {/* Rotate controls */}
+      <Button startIcon={<RotateLeftIcon />} onClick={() => setPdfRotation((r) => (r + 270) % 360)}>ROTATE -90°</Button>
+      <Button startIcon={<RotateRightIcon />} onClick={() => setPdfRotation((r) => (r + 90) % 360)}>ROTATE +90°</Button>
+
+      {/* Reset */}
+      <Button startIcon={<RestartAltIcon />} onClick={() => { setPdfScale(1.2); setPdfRotation(0); }}>RESET</Button>
+    </Box>
+
+    {/* PDF Viewer with Crop */}
+    <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+      <ReactCrop crop={crop} onChange={(c) => setCrop(c)}>
+        <Box>
+          {pdfSrc && (
+            <Document file={pdfSrc} onLoadSuccess={onDocumentLoadSuccess} onLoadError={onDocumentLoadError}>
+              <Page
+                pageNumber={pageNumber}
+                renderTextLayer={false}
+                renderAnnotationLayer={false}
+                onRenderSuccess={onPageRenderSuccess}
+                scale={pdfScale}
+                rotate={pdfRotation}
+                canvasRef={(el) => {
+                  pageRef.current = el;
+                }}
+              />
+            </Document>
+          )}
+        </Box>
+      </ReactCrop>
+    </Box>
+  </DialogContent>
+
+  <DialogActions>
+    <Button onClick={() => { setPdfDialogOpen(false); setPdfSrc(null); setCrop(undefined); }} color="secondary">
+      Cancel
+    </Button>
+
+    {allowSnapshot && (
+      <Button
+        onClick={handlePdfSnapshot}
+        disabled={isExtractButtonDisabled}
+        variant="outlined"
+      >
+        Insert Snapshot
+      </Button>
+    )}
+
+    <Button
+      onClick={handlePdfCropComplete}
+      color="primary"
+      variant="contained"
+      disabled={isExtractButtonDisabled}
+    >
+      Extract Text
+    </Button>
+  </DialogActions>
+</Dialog>
+
 
       {/* Loading */}
       <Dialog open={loading}>
@@ -293,6 +557,7 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
           <CircularProgress /> <Typography>Extracting text...</Typography>
         </DialogContent>
       </Dialog>
+      
 
       {/* Errors */}
       <Dialog open={!!error} onClose={() => setError(null)}><DialogTitle>Error</DialogTitle><DialogContent><Typography>{error}</Typography></DialogContent></Dialog>
@@ -392,7 +657,7 @@ const [ipsLoading, setIpsLoading] = useState(false);
     const file = e.target.files?.[0];
     if (!file) return;
   
-    setIpsFile(file); // ✅ Save file for preview
+    setIpsFile(file);
     setIpsLoading(true);
   
     try {
@@ -400,62 +665,63 @@ const [ipsLoading, setIpsLoading] = useState(false);
       formData.append("file", file);
   
       const response = await axios.post("http://127.0.0.1:5000/api/extract-text", formData);
-
   
-      console.log("OCR Response:", response.data);
+      console.log("Backend response:", response.data);
   
-      const text = response.data.extracted_text || "";
-      console.log("OCR raw text:", text);
-     // Extract Operations: only numbers between "Operations" and the next heading
-const operations = [];
-const operationMatch = text.match(/Operations\s+([\s\S]*?)(?=Feature number|Drawing ref|Class|Dimension|$)/i);
-
-if (operationMatch) {
-  const opMatches = operationMatch[1].match(/\d+/g);
-  if (opMatches) operations.push(...opMatches);
-}
-
-console.log("✅ Final Operations:", operations);
-
-
-// Extract Drawing Refs: find all words after "Drawing Ref"
-const drawingRefs = [];
-const drawingSection = text.split(/Drawing\s*Ref/i)[1];
-if (drawingSection) {
-  const refMatches = drawingSection.match(/[A-Za-z0-9\-]+/g);
-  if (refMatches) drawingRefs.push(...refMatches);
-}
-
-console.log("✅ Extracted Operations:", operations);
-console.log("✅ Extracted Drawing Refs:", drawingRefs);
-
-     
-
-      // Build rows
-      // Build rows = one per operation number
-const newRows = operations.map((op, index) => ({ id: index + 1 }));
-
-setRows(newRows);
-
-setValues(prev => {
-  const updated = { ...prev };
-
-  newRows.forEach((row, i) => {
-    // ✅ put operation numbers in Characteristic Number column
-    updated[`cell-char-${i}`] = operations[i] || "";
-
-    // Optional: also map drawing refs if count matches
-    if (drawingRefs[i]) {
-      updated[`cell-${i}-1`] = drawingRefs[i];
-    }
-  });
-
-  return updated;
-});
-
+      if (response.data.extracted_data) {
+        // --- NEW LOGIC FOR STRUCTURED DATA ---
+        const extractedRows = response.data.extracted_data;
   
+        // 1. Create new rows based on the number of items received
+        const newRows = extractedRows.map((_, index) => ({ id: index + 1 }));
+        setRows(newRows);
+  
+        // 2. Populate the state with the extracted values
+        setValues(prev => {
+          const updated = { ...prev };
+          extractedRows.forEach((item, i) => {
+            // Mapping the data from the backend's JSON to the form fields
+            updated[`cell-char-${i}`] = item.operation || "";
+            updated[`cell-${i}-1`] = item.drawing_ref || "";
+            updated[`req-desc-${i}`] = item.description || "";
+          });
+          return updated;
+        });
+      } else if (response.data.extracted_text) {
+        // --- OLD FALLBACK LOGIC FOR TEXT-BASED EXTRACTION ---
+        const text = response.data.extracted_text || "";
+        const operations = [];
+        const operationMatch = text.match(/Operations\s+([\s\S]*?)(?=Feature number|Drawing ref|Class|Dimension|$)/i);
+  
+        if (operationMatch) {
+          const opMatches = operationMatch[1].match(/\d+/g);
+          if (opMatches) operations.push(...opMatches);
+        }
+  
+        const drawingRefs = [];
+        const drawingSection = text.split(/Drawing\s*Ref/i)[1];
+        if (drawingSection) {
+          const refMatches = drawingSection.match(/[A-Za-z0-9\-]+/g);
+          if (refMatches) drawingRefs.push(...refMatches);
+        }
+  
+        const newRows = operations.map((_, index) => ({ id: index + 1 }));
+        setRows(newRows);
+  
+        setValues(prev => {
+          const updated = { ...prev };
+          newRows.forEach((row, i) => {
+            updated[`cell-char-${i}`] = operations[i] || "";
+            if (drawingRefs[i]) {
+              updated[`cell-${i}-1`] = drawingRefs[i];
+            }
+          });
+          return updated;
+        });
+      }
     } catch (err) {
-      console.error("IPS OCR failed", err);
+      console.error("IPS upload failed", err);
+      // You might want to display a user-friendly error message here
     } finally {
       setIpsLoading(false);
     }
@@ -555,8 +821,8 @@ setValues(prev => {
         ))}
       </Box>
 
-      <TableContainer component={Paper} sx={{ backgroundColor: 'white' }}>
-        <Table>
+      <TableContainer component={Paper} sx={{ backgroundColor: 'white', overflowX: 'auto' }}>
+        <Table sx={{ tableLayout: 'auto' }}>
         <TableHead>
   <TableRow>
     {[
@@ -573,7 +839,7 @@ setValues(prev => {
               fontWeight: 'bold',
               border: '1px solid #ddd',
               width: "400px",
-              minWidth: "600px",
+              minWidth: "900px",
               textAlign: "center"
             }}
           >
@@ -634,8 +900,8 @@ setValues(prev => {
               color: 'black',
               fontWeight: 'bold',
               border: '1px solid #ddd',
-              width: "3000px",   // ✅ you can tweak
-              minWidth: "45px", // ✅ ensures readability
+              width: "100px",   // ✅ you can tweak
+              minWidth: "85px", // ✅ ensures readability
               textAlign: "center"
             }}
           >
@@ -722,7 +988,8 @@ setValues(prev => {
                           <Box>
                             <Typography
                               variant="caption"
-                              sx={{ fontWeight: "bold", display: "block", mb: 0.5, textAlign: "center" }}
+                              sx={{ fontWeight: "bold", display: "block", mb: 0.5, textAlign: "center",width: "100px",
+                                minWidth: "100px", }}
                             >
                               Description
                             </Typography>
@@ -853,6 +1120,7 @@ setValues(prev => {
                               name={`req-gdt-${rowIndex}`}
                               formData={values[`req-gdt-${rowIndex}`] || ""}
                               setField={handleCellChange}
+                              allowSnapshot // ✅ extra flag
                               sx={{ mt: 1 }}
                             />
                           </Box>
