@@ -11,6 +11,7 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  TableContainer,
   Paper,
   Stack,
   IconButton,
@@ -40,6 +41,39 @@ import 'react-pdf/dist/Page/TextLayer.css';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import { jsPDF } from 'jspdf';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
+import CloseIcon from '@mui/icons-material/Close';
+
+function FieldWithDismissableHelper({ label, name, formData, setField, error, helperText, suggestions, sx }) {
+  const [showHelper, setShowHelper] = React.useState(true);
+
+  return (
+    <SmartTextField
+      label={label}
+      name={name}
+      formData={formData}
+      setField={setField}
+      error={error}
+      helperText={
+        showHelper && helperText ? (
+          <Box display="flex" alignItems="center" justifyContent="space-between">
+            <span>{helperText}</span>
+            <IconButton
+              size="small"
+              onClick={() => setShowHelper(false)}
+              sx={{ ml: 1 }}
+            >
+              <CloseIcon fontSize="small" />
+            </IconButton>
+          </Box>
+        ) : ""
+      }
+      suggestions={suggestions}
+      sx={sx}
+    />
+  );
+}
+
+
 
 // PDF.js worker setup
 pdfjs.GlobalWorkerOptions.workerSrc = `//cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.js`;
@@ -181,8 +215,7 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
     } else {
       setError('Unsupported file type. Please select an image or a PDF.');
     }
-    e.target.value = "";
-  
+      e.target.value = "";
   };
 
   const onDocumentLoadSuccess = useCallback(({ numPages }) => {
@@ -380,6 +413,7 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
         label={label}
         value={formData || ''}
         onChange={handleInputChange}
+        title={formData || ''}
         onFocus={() => setShowIcons(true)}
         onBlur={() => setTimeout(() => { setShowIcons(false); setShowSuggestions(false); }, 180)}
         multiline
@@ -683,30 +717,76 @@ export default function Form2SetupScreen() {
   const [missingFields, setMissingFields] = useState([]);
   const [actionToPerform, setActionToPerform] = useState(null);
 
-  useEffect(() => {
-    if (location.state && location.state.form1Data) {
-      const { partNumber, partName, serialNumber, fairIdentifier } = location.state.form1Data;
-      setFormData((prev) => ({
-        ...prev,
-        partNumber: partNumber || '',
-        partName: partName || '',
-        serialNumber: serialNumber || '',
-        fairIdentifier: fairIdentifier || '',
-      }));
-    }
-  }, [location.state]);
+useEffect(() => {
+  const savedFull = sessionStorage.getItem("form2Data");   // full form (only after Save)
+  const savedTop = sessionStorage.getItem("form2Top");     // always for top 4
+  const fullSavedObj = savedFull ? JSON.parse(savedFull) : null;
+  const topSavedObj = savedTop ? JSON.parse(savedTop) : {};
 
-  const setField = useCallback((name, value, index, section) => {
-    setFormData((prev) => {
-      if (index !== undefined && section) {
-        const newSection = [...prev[section]];
-        newSection[index] = { ...newSection[index], [name]: value };
-        return { ...prev, [section]: newSection };
-      } else {
-        return { ...prev, [name]: value };
+  // Base defaults for Form2
+  const base = {
+    partNumber: '',
+    partName: '',
+    serialNumber: '',
+    fairIdentifier: '',
+    materials: [],
+    processes: [],
+    inspections: [],
+    functionalTestNumber: '',
+    acceptanceReportNumber: '',
+    comments: '',
+  };
+
+  // ✅ Always prioritize Form1 values if they exist
+  const fromForm1 = {
+    partNumber: location.state?.form1Data?.partNumber || topSavedObj.partNumber || '',
+    partName: location.state?.form1Data?.partName || topSavedObj.partName || '',
+    serialNumber: location.state?.form1Data?.serialNumber || topSavedObj.serialNumber || '',
+    fairIdentifier: location.state?.form1Data?.fairIdentifier || topSavedObj.fairIdentifier || '',
+  };
+
+  // Save top 4 immediately into sessionStorage
+  try {
+    sessionStorage.setItem("form2Top", JSON.stringify(fromForm1));
+  } catch (e) {}
+
+  if (fullSavedObj) {
+    // ✅ Restore everything if form2Data exists, but overwrite top 4
+    setFormData({ ...fullSavedObj, ...fromForm1 });
+  } else {
+    // ✅ No save yet → only top 4 from Form1/session, reset everything else
+    setFormData({ ...base, ...fromForm1 });
+  }
+}, [location.state]);
+
+
+const TOP_FIELDS = ['partNumber', 'partName', 'serialNumber', 'fairIdentifier'];
+
+const setField = useCallback((name, value, index, section) => {
+  setFormData((prev) => {
+    if (index !== undefined && section) {
+      const newSection = [...prev[section]];
+      newSection[index] = { ...newSection[index], [name]: value };
+      return { ...prev, [section]: newSection };
+    } else {
+      const updated = { ...prev, [name]: value };
+
+      // ✅ Only persist top 4 immediately
+      if (TOP_FIELDS.includes(name)) {
+        try {
+          const top = JSON.parse(sessionStorage.getItem("form2Top") || "{}");
+          const newTop = { ...top, [name]: value };
+          sessionStorage.setItem("form2Top", JSON.stringify(newTop));
+        } catch (e) {}
       }
-    });
-  }, []);
+
+      return updated;
+    }
+  });
+}, []);
+
+
+
 
   // --- Validation Logic ---
   const validateForm = () => {
@@ -738,26 +818,50 @@ export default function Form2SetupScreen() {
     return missing;
   };
   
-  // --- Actions to be performed after validation ---
-  const performAction = (action) => {
-    if (action === 'save') {
-      localStorage.setItem("form2Data", JSON.stringify(formData));
-      alert("Form 2 data saved locally!");
-      setOpenDialog(false);
-    } else if (action === 'next') {
-      navigate('/form3setup', {
-        state: {
-          form2Data: {
-            partNumber: formData.partNumber,
-            partName: formData.partName,
-            serialNumber: formData.serialNumber,
-            fairIdentifier: formData.fairIdentifier,
-          }
-        }
-      });
-      setOpenDialog(false);
-    }
-  };
+// --- Actions to be performed after validation ---
+const performAction = (action) => {
+  if (action === 'save') {
+    // ✅ Save full form (top 4 + others)
+    sessionStorage.setItem("form2Data", JSON.stringify(formData));
+
+    // ✅ Also persist top fields explicitly
+    try {
+      const top = {
+        partNumber: formData.partNumber || '',
+        partName: formData.partName || '',
+        serialNumber: formData.serialNumber || '',
+        fairIdentifier: formData.fairIdentifier || '',
+      };
+      sessionStorage.setItem("form2Top", JSON.stringify(top));
+    } catch (e) {}
+
+    alert("Form 2 data saved locally!");
+    setOpenDialog(false);
+  } else if (action === 'next') {
+    // ✅ Only pass state to Form3 (do not save form2Data here)
+    navigate('/form3setup', {
+      state: {
+        form2Data: formData,
+      }
+    });
+
+    // ✅ Still persist top 4 (so they survive refresh)
+    try {
+      const top = {
+        partNumber: formData.partNumber || '',
+        partName: formData.partName || '',
+        serialNumber: formData.serialNumber || '',
+        fairIdentifier: formData.fairIdentifier || '',
+      };
+      sessionStorage.setItem("form2Top", JSON.stringify(top));
+    } catch (e) {}
+
+    setOpenDialog(false);
+  }
+};
+
+
+
 
   const handleSave = () => {
     const missing = validateForm();
@@ -881,9 +985,15 @@ export default function Form2SetupScreen() {
         const suppliersListValue =
           (row.refDocFile && row.refDocFile.name) || row.refDocText || '';
 
-        // Reference Document lives in refDocFile2 (file name only)
-        const referenceDocValue =
-          (row.refDocFile2 && row.refDocFile2.name) || '';
+// ✅ MODIFIED: Combine both reference document file names
+const refDocNames = [];
+if (row.refDocFile2 && row.refDocFile2.name) {
+  refDocNames.push('Balloon Diagram: ' + row.refDocFile2.name);
+}
+if (row.refDocFile3 && row.refDocFile3.name) {
+  refDocNames.push('COC: ' + row.refDocFile3.name);
+}
+const referenceDocValue = refDocNames.join('\n');
 
         const certs = (row.certNumbers || []).filter(Boolean).join('\n');
 
@@ -1103,27 +1213,23 @@ const isSupplierMatch =
 let isSuccess = false;
 let isError = false;
 let helperText = "";
+let isWarning = false;
 
 if (isVerificationField && fieldValue) {
-  const textCOC = (row.refDocText2 || "").toLowerCase();   // First uploaded file
-  const textDrawing = (row.refDocText3 || "").toLowerCase(); // Second uploaded file
+  const textCOC = (row.refDocText2 || "").toLowerCase();   // Only first file
   const val = fieldValue.toLowerCase();
 
-  const inCOC = textCOC.includes(val);
-  const inDrawing = textDrawing.includes(val);
-
-  if (inCOC && inDrawing) {
+  if (textCOC.includes(val)) {
+    // ✅ Found in first file → fully green
     isSuccess = true;
-    helperText = ""; // Found in both
-  } else if (inCOC && !inDrawing) {
-    isSuccess = true;
-    helperText = "Present in COC but not in drawing";
-  }
-   else {
-    isError = true;
-    helperText = "⚠ Not found in documents";
+    helperText = "";
+  } else {
+    // ⚠ Not found in first file → light green with custom message
+    isWarning = true;
+    helperText = "Not found in the Ballon diagram";
   }
 }
+
 
 // ---------------- Supplier Success/Error ----------------
 if (isSupplierField) {
@@ -1138,53 +1244,47 @@ if (isSupplierField) {
 
 
             return (
-              <TableCell key={i} sx={{ minWidth: i === 0 ? 150 : 'auto' }}>
-                <SmartTextField
+              <TableCell key={i} sx={{ border: '1px solid #ccc', minWidth: i === 0 ? 150 : 'auto' }}>
+                <FieldWithDismissableHelper
   label=""
   name={fieldName}
   formData={fieldValue || ''}
   setField={(name, value) => setField(name, value, index, section)}
   error={isError}
   helperText={helperText}
-  suggestions={suggestions} // For Supplier field
+  suggestions={suggestions}
   sx={
-    isSuccess
-      ? {
-          '& .MuiOutlinedInput-root': {
-            '& fieldset': {
-              borderColor: 'green !important',
-            },
-            '&:hover fieldset': {
-              borderColor: 'green !important',
-            },
-            '&.Mui-focused fieldset': {
-              borderColor: 'green !important',
-            },
-          },
-          '& .MuiFormHelperText-root': {
-            color: helperText ? 'orange !important' : 'green !important',
-            // If helperText explains mismatch, show orange instead of green
-          },
-        }
-      : isError
-      ? {
-          '& .MuiOutlinedInput-root': {
-            '& fieldset': {
-              borderColor: 'red !important',
-            },
-            '&:hover fieldset': {
-              borderColor: 'red !important',
-            },
-            '&.Mui-focused fieldset': {
-              borderColor: 'red !important',
-            },
-          },
-          '& .MuiFormHelperText-root': {
-            color: 'red !important',
-          },
-        }
-      : {}
+  isSuccess
+    ? {
+        '& .MuiOutlinedInput-root': {
+          '& fieldset': { borderColor: 'green !important' },
+          '&:hover fieldset': { borderColor: 'green !important' },
+          '&.Mui-focused fieldset': { borderColor: 'green !important' },
+        },
+        '& .MuiFormHelperText-root': { color: 'green !important' },
+      }
+    : isWarning
+? {
+    '& .MuiOutlinedInput-root': {
+      '& fieldset': { borderColor: 'lightgreen !important' },
+      '&:hover fieldset': { borderColor: 'lightgreen !important' },
+      '&.Mui-focused fieldset': { borderColor: 'lightgreen !important' },
+    },
+    '& .MuiFormHelperText-root': { color: 'red !important' },   // 👈 now red
   }
+
+    : isError
+    ? {
+        '& .MuiOutlinedInput-root': {
+          '& fieldset': { borderColor: 'red !important' },
+          '&:hover fieldset': { borderColor: 'red !important' },
+          '&.Mui-focused fieldset': { borderColor: 'red !important' },
+        },
+        '& .MuiFormHelperText-root': { color: 'red !important' },
+      }
+    : {}
+}
+
 />
 
               </TableCell>
@@ -1192,8 +1292,8 @@ if (isSupplierField) {
           })}
 
           {/* Supplier's List Field with file upload functionality */}
-          <TableCell>
-            <Box display="flex" alignItems="center" >
+          <TableCell sx={{ border: '1px solid #ccc' }}>
+            <Box display="flex" alignItems="center">
               {/* Hidden file input */}
               <input
                 id={`file-upload-${index}-${section}`}
@@ -1251,10 +1351,10 @@ if (isSupplierField) {
           </TableCell>
 
           {/* Customer Approval Dropdown */}
-          <TableCell>{customerApprovalDropdown(section, index)}</TableCell>
+          <TableCell sx={{ border: '1px solid #ccc' }}>{customerApprovalDropdown(section, index)}</TableCell>
 
           {/* Certificate Number (Field 10) with SmartTextField */}
-          <TableCell>
+          <TableCell sx={{ border: '1px solid #ccc' }}>
             <Box display="flex" flexDirection="column" gap={1}>
               {row.certNumbers.map((cert, idx) => (
                 <Box key={idx} display="flex" alignItems="center" gap={1}>
@@ -1289,68 +1389,68 @@ if (isSupplierField) {
             </Box>
           </TableCell>
           {/* NEW Reference Document Column */}
-          <TableCell>
-            <Box display="flex" alignItems="center">
-              {/* Hidden file input with a unique id */}
-              <input
-                id={`ref-doc-file-upload-${index}-${section}`}
-                type="file"
-                accept=".pdf,.doc,.docx,.jpg,.png"
-                style={{ display: "none" }}
-                onChange={async (e) => {
-                  const file = e.target.files[0];
-                  if (!file) return;
-                  setField("refDocFile2", file, index, section);
+          <TableCell sx={{ border: '1px solid #ccc' }}>
+  {/* Ballon diagram upload */}
+  <Typography variant="caption" sx={{ fontWeight: 'bold', mb: 0.5, display: 'block' }}>
+    Ballon diagram
+  </Typography>
+  <Box display="flex" alignItems="center">
+    <input
+      id={`ref-doc-file-upload-${index}-${section}`}
+      type="file"
+      accept=".pdf,.doc,.docx,.jpg,.png"
+      style={{ display: "none" }}
+      onChange={async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        setField("refDocFile2", file, index, section);
 
-                  const formDataFile = new FormData();
-                  formDataFile.append("file", file);
+        const formDataFile = new FormData();
+        formDataFile.append("file", file);
 
-                  try {
-                    const response = await axios.post(
-                      "http://127.0.0.1:5000/api/extract-text",
-                      formDataFile
-                    );
-                    const extractedText = response.data.extracted_text || "";
-                    setField("refDocText2", extractedText, index, section);
-                  } catch (err) {
-                    console.error("OCR error:", err);
-                    setField("refDocText2", "", index, section);
-                  }
-                }}
-              />
+        try {
+          const response = await axios.post("http://127.0.0.1:5000/api/extract-text", formDataFile);
+          const extractedText = response.data.extracted_text || "";
+          setField("refDocText2", extractedText, index, section);
+        } catch (err) {
+          console.error("OCR error:", err);
+          setField("refDocText2", "", index, section);
+        }
+      }}
+    />
+    <label htmlFor={`ref-doc-file-upload-${index}-${section}`}>
+      <IconButton component="span" color="primary" size="small">
+        <UploadFileIcon />
+      </IconButton>
+    </label>
+    {row.refDocFile2 && (
+      <Box display="flex" alignItems="center" ml={1}>
+        <Typography
+          variant="caption"
+          sx={{ mr: 1, cursor: 'pointer', textDecoration: 'underline' }}
+          onClick={() => window.open(URL.createObjectURL(row.refDocFile2))}
+        >
+          {row.refDocFile2.name}
+        </Typography>
+        <IconButton
+          size="small"
+          color="error"
+          onClick={() => {
+            setField("refDocFile2", null, index, section);
+            setField("refDocText2", "", index, section);
+          }}
+        >
+          <DeleteIcon fontSize="small" />
+        </IconButton>
+      </Box>
+    )}
+  </Box>
 
-              {/* Upload Icon */}
-              <label htmlFor={`ref-doc-file-upload-${index}-${section}`}>
-                <IconButton component="span" color="primary" size="small">
-                  <UploadFileIcon />
-                </IconButton>
-              </label>
-
-              {/* Show file name, make it clickable, and add a delete button */}
-              {row.refDocFile2 && (
-                <Box display="flex" alignItems="center" ml={1}>
-                  <Typography
-                    variant="caption"
-                    sx={{ mr: 1, cursor: 'pointer', textDecoration: 'underline' }}
-                    onClick={() => window.open(URL.createObjectURL(row.refDocFile2))}
-                  >
-                    {row.refDocFile2.name}
-                  </Typography>
-                  <IconButton
-                    size="small"
-                    color="error"
-                    onClick={() => {
-                      setField("refDocFile2", null, index, section);
-                      setField("refDocText2", "", index, section);
-                    }}
-                  >
-                    <DeleteIcon fontSize="small" />
-                  </IconButton>
-                </Box>
-              )}
-            </Box>
-            {/* ✅ Second upload input (refDocFile3 / refDocText3) */}
-  <Box display="flex" alignItems="center" mt={1}>
+  {/* COC upload */}
+  <Typography variant="caption" sx={{ fontWeight: 'bold', mt: 1, mb: 0.5, display: 'block' }}>
+    COC
+  </Typography>
+  <Box display="flex" alignItems="center">
     <input
       id={`ref-doc-file-upload2-${index}-${section}`}
       type="file"
@@ -1365,10 +1465,7 @@ if (isSupplierField) {
         formDataFile.append("file", file);
 
         try {
-          const response = await axios.post(
-            "http://127.0.0.1:5000/api/extract-text",
-            formDataFile
-          );
+          const response = await axios.post("http://127.0.0.1:5000/api/extract-text", formDataFile);
           const extractedText = response.data.extracted_text || "";
           setField("refDocText3", extractedText, index, section);
         } catch (err) {
@@ -1377,13 +1474,11 @@ if (isSupplierField) {
         }
       }}
     />
-
     <label htmlFor={`ref-doc-file-upload2-${index}-${section}`}>
       <IconButton component="span" color="primary" size="small">
         <UploadFileIcon />
       </IconButton>
     </label>
-
     {row.refDocFile3 && (
       <Box display="flex" alignItems="center" ml={1}>
         <Typography
@@ -1406,9 +1501,10 @@ if (isSupplierField) {
       </Box>
     )}
   </Box>
-          </TableCell>
+</TableCell>
+
           {/* Delete Button */}
-          <TableCell>
+          <TableCell sx={{ border: '1px solid #ccc' }}>
             {formData[section].length > 1 && (
               <IconButton
                 onClick={() => deleteTableRow(section, index)}
@@ -1438,37 +1534,56 @@ if (isSupplierField) {
         </Typography>
 
         <Grid container spacing={2} mb={4}>
-          {Object.entries(formData).slice(0, 4).map(([key, value]) => (
-            <Grid item xs={12} sm={6} md={3} key={key}>
-              <SmartTextField
-                label={
-                  key === 'partNumber' ? '1. Part Number' :
-                  key === 'partName' ? '2. Part Name' :
-                  key === 'serialNumber' ? '3. Serial Number' :
-                  '4. FAIR Identifier'
-                }
-                name={key}
-                formData={value || ''}
-                setField={setField}
-              />
-            </Grid>
-          ))}
-        </Grid>
+  <Grid item xs={12} sm={6} md={3}>
+    <SmartTextField
+      label="1. Part Number"
+      name="partNumber"
+      formData={formData.partNumber}
+      setField={setField}
+    />
+  </Grid>
+  <Grid item xs={12} sm={6} md={3}>
+    <SmartTextField
+      label="2. Part Name"
+      name="partName"
+      formData={formData.partName}
+      setField={setField}
+    />
+  </Grid>
+  <Grid item xs={12} sm={6} md={3}>
+    <SmartTextField
+      label="3. Serial Number"
+      name="serialNumber"
+      formData={formData.serialNumber}
+      setField={setField}
+    />
+  </Grid>
+  <Grid item xs={12} sm={6} md={3}>
+    <SmartTextField
+      label="4. FAIR Identifier"
+      name="fairIdentifier"
+      formData={formData.fairIdentifier}
+      setField={setField}
+    />
+  </Grid>
+</Grid>
+
 
         <Box>
           {['materials', 'processes', 'inspections'].map((section) => (
             <React.Fragment key={section}>
               <Table sx={{ minWidth: 650, backgroundColor: '#fff', border: '1px solid #ccc', mt: 4 }}>
+                <TableContainer component={Paper} sx={{ maxHeight: 600, overflowX: 'auto' }}>
                 <TableHead>
                   <TableRow>
                     <TableCell
                       colSpan={8}
                       align="center"
-                      sx={{ color: '#333', backgroundColor: '#e0e0e0', fontWeight: 'bold' }}
+                      sx={{ border: '1px solid #ccc', color: '#333', backgroundColor: '#e0e0e0', fontWeight: 'bold' }}
                     >
                       {section.charAt(0).toUpperCase() + section.slice(1)}
                     </TableCell>
-                    <TableCell sx={{ color: '#333', backgroundColor: '#e0e0e0', textAlign: 'center' }}>
+                    <TableCell sx={{ border: '1px solid #ccc', color: '#333', backgroundColor: '#e0e0e0', textAlign: 'center' }}>
                       <IconButton onClick={() => addTableRow(section)} color="primary" size="small">
                         <AddIcon />
                       </IconButton>
@@ -1478,7 +1593,7 @@ if (isSupplierField) {
                     {tableHeaders.map((head, idx) => (
                       <TableCell
                         key={idx}
-                        sx={{ color: '#333', backgroundColor: '#f5f5f5', fontWeight: 'medium' ,minWidth: "90px"}}
+                        sx={{ border: '1px solid #ccc', color: '#333', backgroundColor: '#f5f5f5', fontWeight: 'medium' }}
                       >
                         {head}
                       </TableCell>
@@ -1486,6 +1601,7 @@ if (isSupplierField) {
                   </TableRow>
                 </TableHead>
                 <TableBody>{renderTableRows(section)}</TableBody>
+                </TableContainer>
               </Table>
             </React.Fragment>
           ))}
@@ -1524,14 +1640,7 @@ if (isSupplierField) {
           <Button
             variant="countained"
             onClick={handleGoToForm1}
-            sx={{
-              backgroundColor: '#fff',
-              color: '#1976d2',
-              borderColor: '#1976d2',
-              '&:hover': {
-                backgroundColor: '#e3f2fd',
-              },
-            }}
+       
           >
             Go to Form 1
           </Button>
