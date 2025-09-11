@@ -652,10 +652,45 @@ const parseExtractedText = (text) => {
   matchField('Batch Card No') ||
   matchField('Batch Card');
   data.organizationName = matchField('Organization Name');
-  data.supplierCode =
-  matchField('Vendor Code') ||
-  matchField('Vendor');
-  data.purchaseOrderNumber = matchField('P.O.no')|| matchField('Purchase order numver')|| matchField('Purchase order no');
+    // ---------------- Field 11: Supplier Code ----------------
+// ---------------- Field 11: Supplier Code (robust) ----------------
+// Try to find the vendor code directly in the full extracted text first.
+// Use several patterns (pipe-style, label-style, or vendor followed soon by digits).
+let vendorDigits = null;
+
+// Pattern A: "vendor | 249067 |" (common in your sample)
+vendorDigits = text.match(/vendor\s*\|\s*(\d{4,})/i);
+
+// Pattern B: "Vendor Code: 249067" or "Vendor Code 249067" or "Vendor: 249067"
+if (!vendorDigits) {
+  vendorDigits = text.match(/vendor(?:\s*code)?\s*[:.\-]?\s*(\d{4,})/i);
+}
+
+// Pattern C: "Vendor ... 249067" (vendor followed by up to a few non-digit chars then digits)
+if (!vendorDigits) {
+  vendorDigits = text.match(/vendor[\s\|\-:.,]{1,20}(\d{4,})/i);
+}
+
+if (vendorDigits) {
+  data.supplierCode = vendorDigits[1];
+} else {
+  // Fallback — try the previous matchField() approach but ignore "Vendor Contact" blocks
+  let vendorMatch = matchField("Vendor Code") || matchField("Vendor");
+  if (vendorMatch && !/contact/i.test(vendorMatch)) {
+    const digitsOnly = vendorMatch.match(/\d{4,}/);
+    data.supplierCode = digitsOnly ? digitsOnly[0] : "";
+  } else {
+    data.supplierCode = "";
+  }
+}
+  let poMatch = matchField('P.O.no') || matchField('Purchase order numver') || matchField('Purchase order no');
+if (poMatch) {
+  // Keep only digits
+  data.purchaseOrderNumber = poMatch.replace(/\D/g, '');
+} else {
+  data.purchaseOrderNumber = '';
+}
+
   data.indexPartNumber = matchField('15\\. Part Number');
   data.indexPartName = matchField('16\\. Part Name');
   data.indexPartType = matchField('17\\. Part Type');
@@ -2023,9 +2058,10 @@ export default function Form1SetupScreen() {
                     {showRawText ? 'Hide Extracted Text' : 'Show Extracted Text'}
                   </Button>
                   <Box>
-                    <Button variant="contained" onClick={handlePdfExport} sx={{ mr: 2}}>
+                    <Button variant="contained" onClick={handlePdfExport}  sx={{ mr: 2 }}>
                       Download PDF
                     </Button>
+
                     <Button variant="contained" color="primary" onClick={handleSave} sx={{ mr: 2 }}>
                       Save
                     </Button>
@@ -2035,14 +2071,7 @@ export default function Form1SetupScreen() {
                     <Button
                       variant="countained"
                       onClick={handleGoToUpload}
-                      sx={{ ml: 2,
-                        backgroundColor: '#fff',
-              color: '#1976d2',
-              borderColor: '#1976d2',
-              '&:hover': {
-                backgroundColor: '#e3f2fd',
-              },
-                       }}
+                      sx={{ ml: 2 }}
                     >
                       Go to Upload Files
                     </Button>
