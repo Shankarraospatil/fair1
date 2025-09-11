@@ -14,7 +14,7 @@ import ZoomInIcon from "@mui/icons-material/ZoomIn";
 import RotateLeftIcon from "@mui/icons-material/RotateLeft";
 import RotateRightIcon from "@mui/icons-material/RotateRight";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
-
+import jsPDF from "jspdf";
 import MicIcon from '@mui/icons-material/Mic';
 import CameraAltIcon from '@mui/icons-material/CameraAlt';
 import ReactCrop from 'react-image-crop';
@@ -581,16 +581,15 @@ const [ipsLoading, setIpsLoading] = useState(false);
   const navigate = useNavigate();
 
   const goToForm2 = () => {
-    navigate("/form2setup", {
-      state: {
-        form3Data: {
-          values,
-          resultsValue,
-          secondaryResults,
-          extraField
-        }
-      }
-    });
+    if (location.state && location.state.form2Data) {
+      navigate("/form2setup", {
+        state: {
+          form2Data: location.state.form2Data,
+        },
+      });
+    } else {
+      navigate("/form2setup");
+    }
   };
   
   useEffect(() => {
@@ -681,9 +680,12 @@ const [ipsLoading, setIpsLoading] = useState(false);
           const updated = { ...prev };
           extractedRows.forEach((item, i) => {
             // Mapping the data from the backend's JSON to the form fields
-            updated[`cell-char-${i}`] = item.operation || "";
-            updated[`cell-${i}-1`] = item.drawing_ref || "";
-            updated[`req-desc-${i}`] = item.description || "";
+            updated[`cell-char-${i}`] = item.operation || "";       // Operation
+            updated[`cell-bubble-${i}`] = item.feature_no || "";    // Feature Number
+            updated[`cell-${i}-1`] = item.drawing_ref || "";        // Reference Location
+            updated[`req-desc-${i}`] = item.description || "";      // Requirement
+
+
           });
           return updated;
         });
@@ -727,6 +729,286 @@ const [ipsLoading, setIpsLoading] = useState(false);
     }
   };
   
+const handlePdfExport = () => {
+  const doc = new jsPDF("p", "mm", "a4");
+  let yPos = 15;
+  const margin = 10;
+  const pageWidth = doc.internal.pageSize.getWidth();
+
+  doc.setFont("helvetica");
+  doc.setTextColor(51, 51, 51);
+
+  // ---------- Title ----------
+  doc.setFontSize(12);
+  doc.setFont("helvetica", "normal");
+  doc.text(
+    "Form 3: Characteristic Accountability, Verification and Compatibility Evaluation",
+    pageWidth / 2,
+    yPos,
+    { align: "center" }
+  );
+  yPos += 10;
+
+  // ---------- Utility functions ----------
+  const drawBox = (label, value, x, y, width, height) => {
+    doc.setFontSize(8);
+    doc.setFont("helvetica", "normal");
+    doc.text(label, x + 2, y + 4);
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "bold");
+    const lines = doc.splitTextToSize(value || "", width - 4);
+    doc.rect(x, y, width, height);
+    doc.text(lines, x + 2, y + 8);
+  };
+
+  const calculateBoxHeight = (value, width, minHeight) => {
+    const lines = doc.splitTextToSize(value || "", width - 4);
+    const textHeight = lines.length * 4;
+    return Math.max(minHeight, textHeight + 6);
+  };
+
+  // ---------- Top Fields ----------
+  const fieldWidth = (pageWidth - margin * 2) / 4;
+  const topFields = [
+    { label: "1. Part Number", value: values["top-0"] || "" },
+    { label: "2. Part Name", value: values["top-1"] || "" },
+    { label: "3. Serial Number", value: values["top-2"] || "" },
+    { label: "4. FAIR Identifier", value: values["top-3"] || "" },
+  ];
+
+  const maxTopHeight = Math.max(
+    ...topFields.map((f) => calculateBoxHeight(f.value, fieldWidth, 10))
+  );
+  topFields.forEach((field, i) => {
+    drawBox(
+      field.label,
+      field.value,
+      margin + i * fieldWidth,
+      yPos,
+      fieldWidth,
+      maxTopHeight
+    );
+  });
+  yPos += maxTopHeight + 5;
+
+  // ---------- Table Drawing ----------
+  const headers = [
+    "5. Char. No.",
+    "6. Reference Location",
+    "7. Characteristic Designator",
+    "8. Requirement",
+    "9. Results",
+    "10. Tooling",
+    "11. Nonconformance No.",
+    "12. Comments",
+  ];
+
+const drawTable = () => {
+    if (yPos + 20 > doc.internal.pageSize.getHeight() - margin) {
+      doc.addPage();
+      yPos = margin;
+    }
+
+    doc.setFontSize(11);
+    doc.setFont("helvetica", "bold");
+    doc.text("Characteristics", margin, yPos);
+    yPos += 5;
+
+    doc.setFontSize(8);
+    doc.setFont("helvetica", "bold");
+    const tableWidth = pageWidth - margin * 2;
+    const colWidths = [
+      tableWidth * 0.07, // Char. No.
+      tableWidth * 0.15, // Ref Location
+      tableWidth * 0.12, // Characteristic Designator
+      tableWidth * 0.22, // Requirement
+      tableWidth * 0.15, // Results
+      tableWidth * 0.10, // Tooling
+      tableWidth * 0.09, // Nonconformance
+      tableWidth * 0.10, // Comments
+    ];
+
+    const headerHeight = 12;
+    let x = margin;
+    headers.forEach((header, i) => {
+      doc.rect(x, yPos, colWidths[i], headerHeight);
+      const headerLines = doc.splitTextToSize(header, colWidths[i] - 2);
+      const headerYOffset = (headerHeight - headerLines.length * 3.5) / 2;
+      doc.text(headerLines, x + 1, yPos + 4 + headerYOffset);
+      x += colWidths[i];
+    });
+    yPos += headerHeight;
+
+    doc.setFontSize(8);
+    doc.setFont("helvetica", "normal");
+
+    rows.forEach((_, index) => {
+      let results = resultsValue[index] || "";
+      if (secondaryResults[index]) {
+        results += ` - ${secondaryResults[index]}`;
+      }
+      
+      const units = values[`req-units-${index}`] || "";
+      let requirementText = [
+        `Desc: ${values[`req-desc-${index}`] || ""}`,
+      ].filter(line => !line.endsWith(": ")).join("\n");
+      
+      const tolType = values[`req-tol-${index}`];
+      if (tolType) {
+        requirementText += `\nTol: ${tolType}`;
+      }
+
+      if (tolType === "Symmetrical") {
+        const nominal = values[`req-sym-nom-${index}`] || "";
+        const tol = values[`req-sym-tol-${index}`] || "";
+        requirementText += `\nNominal: ${nominal}`;
+        requirementText += `\nHigh/Low Tol: ${tol}`;
+      } else if (tolType === "Bilateral") {
+        const nominal = values[`req-bilat-nom-${index}`] || "";
+        const highTol = values[`req-bilat-high-${index}`] || "";
+        const lowTol = values[`req-bilat-low-${index}`] || "";
+        requirementText += `\nNominal: ${nominal}`;
+        requirementText += `\nHigh Tol: ${highTol}`;
+        requirementText += `\nLow Tol: ${lowTol}`;
+      } else if (tolType === "Unilateral Upper") {
+        const upper = values[`req-upper-${index}`] || "";
+        requirementText += `\nUpper Specification: ${upper}`;
+      } else if (tolType === "Unilateral Lower") {
+        const lower = values[`req-lower-${index}`] || "";
+        requirementText += `\nLower Specification: ${lower}`;
+      } else if (tolType === "Basic Dimension") {
+        const basic = values[`req-basic-${index}`] || "";
+        requirementText += `\nBasic Value: ${basic}`;
+      } else if (tolType === "Range Inclusive") {
+        const rangeUp = values[`req-range-up-${index}`] || "";
+        const rangeLow = values[`req-range-low-${index}`] || "";
+        requirementText += `\nUpper Specification: ${rangeUp}`;
+        requirementText += `\nLower Specification: ${rangeLow}`;
+      }
+
+      // **FIXED:** Add units after all tolerance text and before the GD&T text/snapshot
+      if (units) {
+          requirementText += `\nUnits: ${units}`;
+      }
+      
+      const gdt = values[`req-gdt-${index}`];
+      let gdtText = "";
+      if (typeof gdt === "string" && !gdt.startsWith("data:image/")) {
+        gdtText = gdt;
+      } else if (gdt?.text) {
+        gdtText = gdt.text;
+      }
+      if (gdtText) {
+        requirementText += `\nGD&T: ${gdtText}`;
+      }
+      
+      let hasImage = false;
+      let gdtSnapshot = null;
+      let gdtImageHeight = 20;
+
+      if (gdt?.snapshot) {
+        hasImage = true;
+        gdtSnapshot = gdt.snapshot;
+      }
+
+      const designator = extraField[`${index}-2`] || "";
+
+      const textLines = [
+        doc.splitTextToSize(values[`cell-char-${index}`] || "", colWidths[0] - 2),
+        doc.splitTextToSize(values[`cell-${index}-1`] || "", colWidths[1] - 2),
+        doc.splitTextToSize(designator, colWidths[2] - 2),
+        doc.splitTextToSize(requirementText, colWidths[3] - 2),
+        doc.splitTextToSize(results, colWidths[4] - 2),
+        doc.splitTextToSize(values[`cell-${index}-5`] || "", colWidths[5] - 2),
+        doc.splitTextToSize(values[`cell-${index}-6`] || "", colWidths[6] - 2),
+        doc.splitTextToSize(values[`cell-${index}-7`] || "", colWidths[7] - 2),
+      ];
+      
+      const cellHeights = textLines.map((lines) => lines.length * 4.5);
+      
+      let requirementCellHeight = cellHeights[3];
+      if (hasImage) {
+        let tempImg = new Image();
+        tempImg.src = gdtSnapshot;
+        const aspectRatio = tempImg.height / tempImg.width;
+        let imgWidth = colWidths[3] - 4;
+        gdtImageHeight = imgWidth * aspectRatio;
+        requirementCellHeight += gdtImageHeight + 5;
+      }
+      
+      let rowHeight = Math.max(...cellHeights.slice(0, 3), ...cellHeights.slice(4), requirementCellHeight, 20);
+      
+      if (yPos + rowHeight > doc.internal.pageSize.getHeight() - margin) {
+        doc.addPage();
+        yPos = margin;
+
+        // re-draw headers
+        doc.setFontSize(8);
+        doc.setFont("helvetica", "bold");
+        let currentX = margin;
+        headers.forEach((header, i) => {
+          doc.rect(currentX, yPos, colWidths[i], headerHeight);
+          const headerLines = doc.splitTextToSize(header, colWidths[i] - 2);
+          const headerYOffset = (headerHeight - headerLines.length * 3.5) / 2;
+          doc.text(headerLines, currentX + 1, yPos + 4 + headerYOffset);
+          currentX += colWidths[i];
+        });
+        yPos += headerHeight;
+        doc.setFont("helvetica", "normal");
+      }
+
+      // Draw row
+      let currentX = margin;
+      textLines.forEach((lines, i) => {
+        doc.rect(currentX, yPos, colWidths[i], rowHeight);
+        
+        const textHeight = lines.length * 4.5;
+        const verticalOffset = (rowHeight - textHeight) / 2;
+        
+        if (i === 3) {
+           doc.text(lines, currentX + 1, yPos + 4);
+        } else {
+           doc.text(lines, currentX + 1, yPos + verticalOffset + 4);
+        }
+
+        currentX += colWidths[i];
+      });
+
+      if (hasImage) {
+        const requirementCellX = margin + colWidths[0] + colWidths[1] + colWidths[2];
+        const textHeightInCell = textLines[3].length * 4.5;
+        const textYPos = yPos;
+        
+        try {
+          let tempImg = new Image();
+          tempImg.src = gdtSnapshot;
+          const aspectRatio = tempImg.height / tempImg.width;
+          let imgWidth = colWidths[3] - 4;
+          let imgHeight = imgWidth * aspectRatio;
+
+          doc.addImage(
+            gdtSnapshot,
+            "PNG",
+            requirementCellX + 2,
+            textYPos + textHeightInCell + 4,
+            imgWidth,
+            imgHeight
+          );
+        } catch (e) {
+          doc.text("Image load error", requirementCellX + 2, textYPos + textHeightInCell + 10);
+        }
+      }
+
+      yPos += rowHeight;
+    });
+
+    yPos += 5;
+  };
+  drawTable();
+
+  // ---------- Save ----------
+  doc.save("Form3_FAIR.pdf");
+};
   
 
   const generateExcel = () => {
@@ -783,7 +1065,7 @@ const [ipsLoading, setIpsLoading] = useState(false);
     sx={{ mb: 2 }}
   >
     {ipsLoading ? "Processing..." : "Upload IPS"}
-    <input type="file" hidden onChange={handleIpsUpload} accept="image/*,.pdf" />
+    <input type="file" hidden onChange={handleIpsUpload} accept=".pdf,.jpg,.jpeg,.png,.xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
   </Button>
 </Box>
 
@@ -1272,6 +1554,19 @@ const [ipsLoading, setIpsLoading] = useState(false);
           Download
         </Button>
         
+      <Button
+  variant="outlined"
+  onClick={handlePdfExport}
+  sx={{
+    backgroundColor: '#1976d2',
+    color: 'white',
+    '&:hover': { backgroundColor: '#1565c0' },
+  }}
+>
+  Download PDF
+</Button>
+
+
    <Button
      variant="outlined"
      onClick={goToForm2}
