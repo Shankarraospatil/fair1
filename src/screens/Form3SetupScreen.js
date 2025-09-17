@@ -729,7 +729,8 @@ const [ipsLoading, setIpsLoading] = useState(false);
     }
   };
   
-const handlePdfExport = () => {
+  const handlePdfExport = () => {
+    console.log('Values object:', values); // Add this line
   const doc = new jsPDF("p", "mm", "a4");
   let yPos = 15;
   const margin = 10;
@@ -913,16 +914,20 @@ const drawTable = () => {
 
       const designator = extraField[`${index}-2`] || "";
 
-      const textLines = [
-        doc.splitTextToSize(values[`cell-char-${index}`] || "", colWidths[0] - 2),
-        doc.splitTextToSize(values[`cell-${index}-1`] || "", colWidths[1] - 2),
-        doc.splitTextToSize(designator, colWidths[2] - 2),
-        doc.splitTextToSize(requirementText, colWidths[3] - 2),
-        doc.splitTextToSize(results, colWidths[4] - 2),
-        doc.splitTextToSize(values[`cell-${index}-5`] || "", colWidths[5] - 2),
-        doc.splitTextToSize(values[`cell-${index}-6`] || "", colWidths[6] - 2),
-        doc.splitTextToSize(values[`cell-${index}-7`] || "", colWidths[7] - 2),
-      ];
+        const charNo1 = values[`cell-char-${index}`] || "";
+        const charNo2 = values[`cell-bubble-${index}`] || ""; // <-- This is the correct key
+        const charNoCombined = charNo2 ? `${charNo1}#${charNo2}` : charNo1;
+
+const textLines = [
+  doc.splitTextToSize(charNoCombined, colWidths[0] - 2), // Now uses the combined string
+  doc.splitTextToSize(values[`cell-${index}-1`] || "", colWidths[1] - 2),
+  doc.splitTextToSize(designator, colWidths[2] - 2),
+  doc.splitTextToSize(requirementText, colWidths[3] - 2),
+  doc.splitTextToSize(results, colWidths[4] - 2),
+  doc.splitTextToSize(values[`cell-${index}-5`] || "", colWidths[5] - 2),
+  doc.splitTextToSize(values[`cell-${index}-6`] || "", colWidths[6] - 2),
+  doc.splitTextToSize(values[`cell-${index}-7`] || "", colWidths[7] - 2),
+];
       
       const cellHeights = textLines.map((lines) => lines.length * 4.5);
       
