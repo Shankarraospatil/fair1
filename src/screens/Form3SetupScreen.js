@@ -582,6 +582,16 @@ const [ipsLoading, setIpsLoading] = useState(false);
   const [values, setValues] = useState({}); // holds all SmartTextField values
   const location = useLocation();
   const navigate = useNavigate();
+  // ---- auto-scroll refs/hooks ----
+const rowsEndRef = useRef(null);
+
+useEffect(() => {
+  if (rowsEndRef.current) {
+    rowsEndRef.current.scrollIntoView({ behavior: "smooth" });
+  }
+}, [rows]);  // rows is your state array
+// --------------------------------
+
 
   const goToForm2 = () => {
     if (location.state && location.state.form2Data) {
@@ -739,71 +749,58 @@ const performAction = (action) => {
       const formData = new FormData();
       formData.append("file", file);
   
-      const response = await axios.post("http://127.0.0.1:5000/api/extract-text", formData);
+      const response = await fetch("http://127.0.0.1:5000/api/extract-text-stream", {
+        method: "POST",
+        body: formData,
+      });
   
-      console.log("Backend response:", response.data);
+      if (!response.body) throw new Error("No response body");
   
-      if (response.data.extracted_data) {
-        // --- NEW LOGIC FOR STRUCTURED DATA ---
-        const extractedRows = response.data.extracted_data;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let firstBatch = true;
   
-        // 1. Create new rows based on the number of items received
-        const newRows = extractedRows.map((_, index) => ({ id: index + 1 }));
-        setRows(newRows);
+      const newRows = [];
+      const newValues = {};
   
-        // 2. Populate the state with the extracted values
-        setValues(prev => {
-          const updated = { ...prev };
-          extractedRows.forEach((item, i) => {
-            // Mapping the data from the backend's JSON to the form fields
-            updated[`cell-char-${i}`] = item.operation || "";       // Operation
-            updated[`cell-bubble-${i}`] = item.feature_no || "";    // Feature Number
-            updated[`cell-${i}-1`] = item.drawing_ref || "";        // Reference Location
-            updated[`req-desc-${i}`] = item.description || "";      // Requirement
-
-
-          });
-          return updated;
-        });
-      } else if (response.data.extracted_text) {
-        // --- OLD FALLBACK LOGIC FOR TEXT-BASED EXTRACTION ---
-        const text = response.data.extracted_text || "";
-        const operations = [];
-        const operationMatch = text.match(/Operations\s+([\s\S]*?)(?=Feature number|Drawing ref|Class|Dimension|$)/i);
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
   
-        if (operationMatch) {
-          const opMatches = operationMatch[1].match(/\d+/g);
-          if (opMatches) operations.push(...opMatches);
+        buffer += decoder.decode(value, { stream: true });
+  
+        // parse complete JSON objects as they arrive
+        const parts = buffer.split(/}\s*,\s*/);
+        for (let i = 0; i < parts.length - 1; i++) {
+          const chunk = (i === 0 && firstBatch ? parts[i].replace(/^\{"extracted_data":\[/, "") : parts[i]) + "}";
+          firstBatch = false;
+          try {
+            const item = JSON.parse(chunk);
+            const idx = newRows.length;
+            newRows.push({ id: idx + 1 });
+            newValues[`cell-char-${idx}`] = item.operation || "";
+            newValues[`cell-bubble-${idx}`] = item.feature_no || "";
+            newValues[`cell-${idx}-1`] = item.drawing_ref || "";
+            newValues[`req-desc-${idx}`] = item.description || "";
+  
+            // update UI incrementally
+            setRows([...newRows]);
+            setValues(prev => ({ ...prev, ...newValues }));
+          } catch {
+            // incomplete JSON fragment; wait for more data
+          }
         }
   
-        const drawingRefs = [];
-        const drawingSection = text.split(/Drawing\s*Ref/i)[1];
-        if (drawingSection) {
-          const refMatches = drawingSection.match(/[A-Za-z0-9\-]+/g);
-          if (refMatches) drawingRefs.push(...refMatches);
-        }
-  
-        const newRows = operations.map((_, index) => ({ id: index + 1 }));
-        setRows(newRows);
-  
-        setValues(prev => {
-          const updated = { ...prev };
-          newRows.forEach((row, i) => {
-            updated[`cell-char-${i}`] = operations[i] || "";
-            if (drawingRefs[i]) {
-              updated[`cell-${i}-1`] = drawingRefs[i];
-            }
-          });
-          return updated;
-        });
+        buffer = parts[parts.length - 1]; // leftover for next loop
       }
     } catch (err) {
-      console.error("IPS upload failed", err);
-      // You might want to display a user-friendly error message here
+      console.error("Streaming upload failed", err);
     } finally {
       setIpsLoading(false);
     }
   };
+  
   
 const handlePdfExport = () => {
     console.log('Values object:', values); // Add this line
@@ -1366,6 +1363,7 @@ const textLines = [
       );
     })}
   </TableRow>
+
 </TableHead>
 
 
@@ -1697,6 +1695,7 @@ const textLines = [
                 </TableCell>
               </TableRow>
             ))}
+            <div ref={rowsEndRef} />
           </TableBody>
         </Table>
       </TableContainer>
@@ -1769,3 +1768,4 @@ const textLines = [
     </Box>
   );
 }
+
