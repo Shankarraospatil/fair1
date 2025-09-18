@@ -970,281 +970,342 @@ export default function Form1SetupScreen() {
     navigate('/');
   };
 
-  const handlePdfExport = () => {
+const handlePdfExport = () => {
     const doc = new jsPDF('p', 'mm', 'a4');
     const marginX = 10;
     const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const pageMarginBottom = 15; // Set a safe bottom margin for all sections
+
     doc.setFont("helvetica");
     doc.setFontSize(12);
+
     doc.setFontSize(14);
     doc.setFont("helvetica", "bold");
     doc.text("FAIR Form 1", pageWidth / 2, 15, { align: "center" });
     doc.setFontSize(10);
     doc.setFont("helvetica", "normal");
     doc.text("First Article Inspection Report - Part Number Accountability", pageWidth / 2, 20, { align: "center" });
+
     const startY = 30;
     const boxWidth = pageWidth - 2 * marginX;
     const minBoxHeight = 10;
     let currentY = startY;
+
     const calculateBoxHeight = (value, width, minHeight) => {
-      const lines = doc.splitTextToSize(value || "", width - 4);
-      const textHeight = lines.length * 4;
-      return Math.max(minHeight, textHeight + 6);
+        const lines = doc.splitTextToSize(value || "", width - 4);
+        const textHeight = lines.length * 4;
+        return Math.max(minHeight, textHeight + 6);
     };
+
     const drawBox = (label, value, x, y, width, height) => {
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(8);
-      const labelText = label;
-      doc.text(labelText, x + 2, y + 4);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(10);
-      const lines = doc.splitTextToSize(value || "", width - 4);
-      doc.rect(x, y, width, height);
-      doc.text(lines, x + 2, y + 8);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8);
+        const labelText = label;
+        doc.text(labelText, x + 2, y + 4);
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(10);
+
+        const lines = doc.splitTextToSize(value || "", width - 4);
+        doc.rect(x, y, width, height);
+        doc.text(lines, x + 2, y + 8);
     };
+
+    // Row 1
     const quarterBoxWidth = boxWidth / 4;
     const partNumberText = formData.partNumber + (formData.customerPartNumber ? "\nCustomer Part Number: " + formData.customerPartNumber : "");
-    const row1Values = [
-      partNumberText,
-      formData.partName || "",
-      formData.serialNumber || "",
-      formData.fairIdentifier || ""
-    ];
+    const row1Values = [partNumberText, formData.partName || "", formData.serialNumber || "", formData.fairIdentifier || ""];
     const row1Widths = [quarterBoxWidth, quarterBoxWidth, quarterBoxWidth, quarterBoxWidth];
     const row1Labels = ["1. PART NUMBER", "2. PART NAME", "3. SERIAL NUMBER", "4. FAIR IDENTIFIER"];
-    let maxRow1Height = Math.max(
-      ...row1Values.map((val, i) => calculateBoxHeight(val, row1Widths[i], minBoxHeight))
-    );
+    let maxRow1Height = Math.max(...row1Values.map((val, i) => calculateBoxHeight(val, row1Widths[i], minBoxHeight)));
+    
+    // Page break check for Row 1
+    if (currentY + maxRow1Height > pageHeight - pageMarginBottom) {
+        doc.addPage();
+        currentY = startY;
+    }
     row1Values.forEach((val, i) => {
-      drawBox(row1Labels[i], val, marginX + (i * quarterBoxWidth), currentY, row1Widths[i], maxRow1Height);
+        drawBox(row1Labels[i], val, marginX + (i * quarterBoxWidth), currentY, row1Widths[i], maxRow1Height);
     });
     currentY += maxRow1Height;
-    const row2Values = [
-      formData.partRevisionLevel || "",
-      formData.drawingNumber || "",
-      formData.drawingRevisionLevel || "",
-      formData.additionalChanges || ""
-    ];
+
+    // Row 2
+    const row2Values = [formData.partRevisionLevel || "", formData.drawingNumber || "", formData.drawingRevisionLevel || "", formData.additionalChanges || ""];
     const row2Widths = [boxWidth / 4, boxWidth / 4, boxWidth / 4, boxWidth / 4];
     const row2Labels = ["5. PART REVISION LEVEL", "6. DRAWING NUMBER", "7. DRAWING REVISION LEVEL", "8. ADDITIONAL CHANGES"];
-    let maxRow2Height = Math.max(
-      ...row2Values.map((val, i) => calculateBoxHeight(val, row2Widths[i], minBoxHeight))
-    );
+    let maxRow2Height = Math.max(...row2Values.map((val, i) => calculateBoxHeight(val, row2Widths[i], minBoxHeight)));
+    
+    // Page break check for Row 2
+    if (currentY + maxRow2Height > pageHeight - pageMarginBottom) {
+        doc.addPage();
+        currentY = startY;
+    }
     row2Values.forEach((val, i) => {
-      drawBox(row2Labels[i], val, marginX + (i * (boxWidth / 4)), currentY, row2Widths[i], maxRow2Height);
+        drawBox(row2Labels[i], val, marginX + (i * (boxWidth / 4)), currentY, row2Widths[i], maxRow2Height);
     });
     currentY += maxRow2Height;
-    const row3Values = [
-      formData.manufacturingProcessReference || "",
-      formData.organizationName || ""
-    ];
+
+    // Row 3
+    const row3Values = [formData.manufacturingProcessReference || "", formData.organizationName || ""];
     const row3Widths = [boxWidth / 2, boxWidth / 2];
     const row3Labels = ["9. MANUFACTURING PROCESS REFERENCE", "10. ORGANIZATION NAME"];
-    let maxRow3Height = Math.max(
-      ...row3Values.map((val, i) => calculateBoxHeight(val, row3Widths[i], minBoxHeight))
-    );
+    let maxRow3Height = Math.max(...row3Values.map((val, i) => calculateBoxHeight(val, row3Widths[i], minBoxHeight)));
+    
+    // Page break check for Row 3
+    if (currentY + maxRow3Height > pageHeight - pageMarginBottom) {
+        doc.addPage();
+        currentY = startY;
+    }
     row3Values.forEach((val, i) => {
-      drawBox(row3Labels[i], val, marginX + (i * (boxWidth / 2)), currentY, row3Widths[i], maxRow3Height);
+        drawBox(row3Labels[i], val, marginX + (i * (boxWidth / 2)), currentY, row3Widths[i], maxRow3Height);
     });
     currentY += maxRow3Height;
-    const row4Values = [
-      formData.supplierCode || "",
-      formData.purchaseOrderNumber || ""
-    ];
+
+    // Row 4
+    const row4Values = [formData.supplierCode || "", formData.purchaseOrderNumber || ""];
     const row4Widths = [boxWidth / 2, boxWidth / 2];
     const row4Labels = ["11. SUPPLIER CODE", "12. PURCHASE ORDER NUMBER"];
-    let maxRow4Height = Math.max(
-      ...row4Values.map((val, i) => calculateBoxHeight(val, row4Widths[i], minBoxHeight))
-    );
+    let maxRow4Height = Math.max(...row4Values.map((val, i) => calculateBoxHeight(val, row4Widths[i], minBoxHeight)));
+    
+    // Page break check for Row 4
+    if (currentY + maxRow4Height > pageHeight - pageMarginBottom) {
+        doc.addPage();
+        currentY = startY;
+    }
     row4Values.forEach((val, i) => {
-      drawBox(row4Labels[i], val, marginX + (i * (boxWidth / 2)), currentY, row4Widths[i], maxRow4Height);
+        drawBox(row4Labels[i], val, marginX + (i * (boxWidth / 2)), currentY, row4Widths[i], maxRow4Height);
     });
     currentY += maxRow4Height;
-    const startYFAI = currentY;
+
+    // FAI section
+    const faiSectionHeight = 40; // Approximate height for this section
+    if (currentY + faiSectionHeight > pageHeight - pageMarginBottom) {
+        doc.addPage();
+        currentY = startY;
+    }
+    const faiSectionY = currentY;
     doc.setFontSize(8);
-    const checkboxXOffset = 5;
+    const checkboxXOffset = 5; 
     const checkboxWidth = 3;
     const checkboxCenterOffset = checkboxWidth / 2;
     const faiTypeLabelX = marginX + boxWidth / 2;
-    const faiTypeCheckboxOffset = 25;
+    const faiTypeCheckboxOffset = 25; 
     const faiTypeTextOffset = faiTypeCheckboxOffset + checkboxWidth + 2;
-    let faiSectionY = currentY + 4;
-    doc.text("13.", marginX, faiSectionY);
-    doc.text("14. FAI Type:", faiTypeLabelX, faiSectionY);
-    doc.rect(marginX + checkboxXOffset, currentY + 1, checkboxWidth, checkboxWidth);
-    if (formData.detailFAI) {
-      doc.setFontSize(6);
-      doc.text("v", marginX + checkboxXOffset + checkboxCenterOffset, currentY + 1 + checkboxCenterOffset + 1, { align: 'center' });
-      doc.setFontSize(8);
-    }
-    doc.text("Detail FAI", marginX + checkboxXOffset + checkboxWidth + 2, faiSectionY);
-    doc.rect(marginX + checkboxXOffset + 30, currentY + 1, checkboxWidth, checkboxWidth);
-    if (formData.assemblyFAI) {
-      doc.setFontSize(6);
-      doc.text("v", marginX + checkboxXOffset + 30 + checkboxCenterOffset, currentY + 1 + checkboxCenterOffset + 1, { align: 'center' });
-      doc.setFontSize(8);
-    }
-    doc.text("Assembly FAI", marginX + checkboxXOffset + 30 + checkboxWidth + 2, faiSectionY);
-    doc.rect(faiTypeLabelX + faiTypeCheckboxOffset, currentY + 1, checkboxWidth, checkboxWidth);
-    if (formData.fullFAI) {
-      doc.setFontSize(6);
-      doc.text("v", faiTypeLabelX + faiTypeCheckboxOffset + checkboxCenterOffset, currentY + 1 + checkboxCenterOffset + 1, { align: 'center' });
-      doc.setFontSize(8);
-    }
-    doc.text("Full FAI", faiTypeLabelX + faiTypeTextOffset, faiSectionY);
-    doc.rect(faiTypeLabelX + faiTypeCheckboxOffset + 30, currentY + 1, checkboxWidth, checkboxWidth);
-    if (formData.partialFAI) {
-      doc.setFontSize(6);
-      doc.text("v", faiTypeLabelX + faiTypeCheckboxOffset + 30 + checkboxCenterOffset, currentY + 1 + checkboxCenterOffset + 1, { align: 'center' });
-      doc.setFontSize(8);
-    }
-    doc.text("Partial FAI", faiTypeLabelX + faiTypeTextOffset + 30, faiSectionY);
+
+    doc.text("13.", marginX, faiSectionY + 4);
+    doc.text("14. FAI Type:", faiTypeLabelX, faiSectionY + 4);
+    
+    doc.rect(marginX + checkboxXOffset, faiSectionY + 1, checkboxWidth, checkboxWidth);
+    if (formData.detailFAI) { doc.setFontSize(6); doc.text("v", marginX + checkboxXOffset + checkboxCenterOffset, faiSectionY + 1 + checkboxCenterOffset + 1, { align: 'center' }); doc.setFontSize(8); }
+    doc.text("Detail FAI", marginX + checkboxXOffset + checkboxWidth + 2, faiSectionY + 4);
+
+    doc.rect(marginX + checkboxXOffset + 30, faiSectionY + 1, checkboxWidth, checkboxWidth);
+    if (formData.assemblyFAI) { doc.setFontSize(6); doc.text("v", marginX + checkboxXOffset + 30 + checkboxCenterOffset, faiSectionY + 1 + checkboxCenterOffset + 1, { align: 'center' }); doc.setFontSize(8); }
+    doc.text("Assembly FAI", marginX + checkboxXOffset + 30 + checkboxWidth + 2, faiSectionY + 4);
+    
+    doc.rect(faiTypeLabelX + faiTypeCheckboxOffset, faiSectionY + 1, checkboxWidth, checkboxWidth);
+    if (formData.fullFAI) { doc.setFontSize(6); doc.text("v", faiTypeLabelX + faiTypeCheckboxOffset + checkboxCenterOffset, faiSectionY + 1 + checkboxCenterOffset + 1, { align: 'center' }); doc.setFontSize(8); }
+    doc.text("Full FAI", faiTypeLabelX + faiTypeTextOffset, faiSectionY + 4);
+
+    doc.rect(faiTypeLabelX + faiTypeCheckboxOffset + 30, faiSectionY + 1, checkboxWidth, checkboxWidth);
+    if (formData.partialFAI) { doc.setFontSize(6); doc.text("v", faiTypeLabelX + faiTypeCheckboxOffset + 30 + checkboxCenterOffset, faiSectionY + 1 + checkboxCenterOffset + 1, { align: 'center' }); doc.setFontSize(8); }
+    doc.text("Partial FAI", faiTypeLabelX + faiTypeTextOffset + 30, faiSectionY + 4);
+
     doc.setFontSize(8);
     let reasonText = "";
     if (formData.faiReasonDropdown && formData.faiReasonDropdown !== "" && formData.faiReasonDropdown !== "Other") {
         reasonText = formData.faiReasonDropdown;
     }
     if (formData.faiReason && formData.faiReason.trim() !== "") {
-        if (reasonText) {
-            reasonText += " - ";
-        }
+        if (reasonText) { reasonText += " - "; }
         reasonText += formData.faiReason;
     }
     if (formData.faiReasonCode && formData.faiReasonCode !== "") {
-        if (reasonText) {
-            reasonText += " - ";
-        }
+        if (reasonText) { reasonText += " - "; }
         reasonText += formData.faiReasonCode;
     }
+
     const reasonForFAIHeading = "Reason for Full/Partial FAI: ";
     const reasonLines = doc.splitTextToSize(reasonForFAIHeading + reasonText, boxWidth / 2 - 5);
-    doc.text(reasonLines, faiTypeLabelX, currentY + 12);
-    let currentYForReason = currentY + 12 + (reasonLines.length * 4);
+    doc.text(reasonLines, faiTypeLabelX, faiSectionY + 12);
+    
+    let currentYForReason = faiSectionY + 12 + (reasonLines.length * 4);
+
     doc.text("AOG", faiTypeLabelX, currentYForReason + 4);
     doc.rect(faiTypeLabelX + 10, currentYForReason + 1, checkboxWidth, checkboxWidth);
-    if (formData.aog) {
-      doc.setFontSize(6);
-      doc.text("v", faiTypeLabelX + 10 + checkboxCenterOffset, currentYForReason + 1 + checkboxCenterOffset + 1, { align: 'center' });
-      doc.setFontSize(8);
-    }
+    if (formData.aog) { doc.setFontSize(6); doc.text("v", faiTypeLabelX + 10 + checkboxCenterOffset, currentYForReason + 1 + checkboxCenterOffset + 1, { align: 'center' }); doc.setFontSize(8); }
+
     doc.text("FAA Approved", faiTypeLabelX + 25, currentYForReason + 4);
     doc.rect(faiTypeLabelX + 55, currentYForReason + 1, checkboxWidth, checkboxWidth);
-    if (formData.faaApproved) {
-      doc.setFontSize(6);
-      doc.text("v", faiTypeLabelX + 55 + checkboxCenterOffset, currentYForReason + 1 + checkboxCenterOffset + 1, { align: 'center' });
-      doc.setFontSize(8);
-    }
-    currentY += minBoxHeight;
-    currentY += Math.max(0, reasonLines.length * 4) + minBoxHeight;
-    currentY += 5;
+    if (formData.faaApproved) { doc.setFontSize(6); doc.text("v", faiTypeLabelX + 55 + checkboxCenterOffset, currentYForReason + 1 + checkboxCenterOffset + 1, { align: 'center' }); doc.setFontSize(8); }
+
+    currentY = currentYForReason + 10;
+    
+    // Table Section
     const tableHeaders = ["15. PART NUMBER", "16. PART NAME", "17. PART TYPE", "18. SUPPLIER", "19. FAIR IDENTIFIER", "REFERENCE DOCUMENT"];
     const colWidths = [30, 30, 25, 25, 30, 50];
-    let tableY = currentY;
     const minRowHeight = 7;
     const tableLineHeight = 5;
+
+    // Check for page break before the table starts
+    const tableHeightEstimate = (rows.length + 1) * 10; // A rough estimate
+    if (currentY + tableHeightEstimate > pageHeight - pageMarginBottom) {
+        doc.addPage();
+        currentY = startY;
+    }
+
+    let tableY = currentY;
+
+    // Draw table headers
     doc.setFont("helvetica", "bold");
     let currentX = marginX;
     tableHeaders.forEach((header, i) => {
-      doc.rect(currentX, tableY, colWidths[i], 7);
-      doc.text(header, currentX + 2, tableY + 5);
-      currentX += colWidths[i];
+        doc.rect(currentX, tableY, colWidths[i], 7);
+        doc.text(header, currentX + 2, tableY + 5);
+        currentX += colWidths[i];
     });
     tableY += 7;
+
     doc.setFont("helvetica", "normal");
     rows.forEach((row, i) => {
-      const texts = [
-        formData[`indexPartNumber_${i}`] || "",
-        formData[`indexPartName_${i}`] || "",
-        formData[`indexPartType_${i}`] || "",
-        formData[`indexSupplier_${i}`] || "",
-        formData[`indexFairIdentifier_${i}`] || "",
-        row.referenceFile ? row.referenceFile.name : ""
-      ];
-      let maxLines = 1;
-      texts.forEach((text, index) => {
-        const lines = doc.splitTextToSize(text, colWidths[index] - 4).length;
-        if (lines > maxLines) {
-          maxLines = lines;
+        const texts = [
+            formData[`indexPartNumber_${i}`] || "",
+            formData[`indexPartName_${i}`] || "",
+            formData[`indexPartType_${i}`] || "",
+            formData[`indexSupplier_${i}`] || "",
+            formData[`indexFairIdentifier_${i}`] || "",
+            row.referenceFile ? row.referenceFile.name : ""
+        ];
+
+        let maxLines = 1;
+        texts.forEach((text, index) => {
+            const lines = doc.splitTextToSize(text, colWidths[index] - 4).length;
+            if (lines > maxLines) { maxLines = lines; }
+        });
+
+        const rowHeight = Math.max(minRowHeight, maxLines * tableLineHeight);
+        
+        // Page break check before drawing each row
+        if (tableY + rowHeight > pageHeight - pageMarginBottom) {
+            doc.addPage();
+            tableY = startY; // Reset Y for new page
+            // Re-draw headers on the new page
+            doc.setFont("helvetica", "bold");
+            let headerX = marginX;
+            tableHeaders.forEach((header, idx) => {
+                doc.rect(headerX, tableY, colWidths[idx], 7);
+                doc.text(header, headerX + 2, tableY + 5);
+                headerX += colWidths[idx];
+            });
+            tableY += 7;
+            doc.setFont("helvetica", "normal");
         }
-      });
-      const rowHeight = Math.max(minRowHeight, maxLines * tableLineHeight);
-      let rowX = marginX;
-      texts.forEach((text, index) => {
-        doc.rect(rowX, tableY, colWidths[index], rowHeight);
-        const cellText = doc.splitTextToSize(text, rowX + 2, tableY + 5);
-        rowX += colWidths[index];
-      });
-      tableY += rowHeight;
+
+        let rowX = marginX;
+        texts.forEach((text, index) => {
+            doc.rect(rowX, tableY, colWidths[index], rowHeight);
+            const cellText = doc.splitTextToSize(text, colWidths[index] - 4);
+            doc.text(cellText, rowX + 2, tableY + 5);
+            rowX += colWidths[index];
+        });
+        
+        tableY += rowHeight;
     });
+
     currentY = tableY;
+
+    // Row for Customer, Program, To Division
     currentY += 5;
     let rowCustHeights = [
-      calculateBoxHeight(formData.customer || "", boxWidth / 3, minBoxHeight),
-      calculateBoxHeight(formData.program || "", boxWidth / 3, minBoxHeight),
-      calculateBoxHeight(formData.toDivision || "", boxWidth / 3, minBoxHeight)
+        calculateBoxHeight(formData.customer || "", boxWidth / 3, minBoxHeight),
+        calculateBoxHeight(formData.program || "", boxWidth / 3, minBoxHeight),
+        calculateBoxHeight(formData.toDivision || "", boxWidth / 3, minBoxHeight)
     ];
     let maxRowCustHeight = Math.max(...rowCustHeights);
+    
+    if (currentY + maxRowCustHeight > pageHeight - pageMarginBottom) {
+        doc.addPage();
+        currentY = startY;
+    }
     drawBox("CUSTOMER", formData.customer || "", marginX, currentY, boxWidth / 3, maxRowCustHeight);
     drawBox("PROGRAM", formData.program || "", marginX + boxWidth / 3, currentY, boxWidth / 3, maxRowCustHeight);
     drawBox("TO DIVISION", formData.toDivision || "", marginX + (2 * boxWidth) / 3, currentY, boxWidth / 3, maxRowCustHeight);
     currentY += maxRowCustHeight;
+
+    // Non-conformance section
     currentY += 5;
+    const nonConformanceHeight = 10;
+    if (currentY + nonConformanceHeight > pageHeight - pageMarginBottom) {
+        doc.addPage();
+        currentY = startY;
+    }
     const nonConformanceLabel = "19. DOES FAIR CONTAIN A DOCUMENTED NONCONFORMANCE?";
     const nonConformanceValue = "";
     const box19Height = calculateBoxHeight(nonConformanceValue, boxWidth, minBoxHeight);
     drawBox(nonConformanceLabel, nonConformanceValue, marginX, currentY, boxWidth, minBoxHeight);
+    
     const nonconformanceCheckboxX = marginX + boxWidth - 30;
     doc.rect(nonconformanceCheckboxX, currentY + 1, checkboxWidth, checkboxWidth);
     doc.text("Yes", nonconformanceCheckboxX + checkboxWidth + 2, currentY + 4);
-    if (formData.fairNonconformance === 'Yes') {
-      doc.setFontSize(6);
-      doc.text("v", nonconformanceCheckboxX + checkboxCenterOffset, currentY + 1 + checkboxCenterOffset + 1, { align: 'center' });
-      doc.setFontSize(8);
-    }
+    if (formData.fairNonconformance === 'Yes') { doc.setFontSize(6); doc.text("v", nonconformanceCheckboxX + checkboxCenterOffset, currentY + 1 + checkboxCenterOffset + 1, { align: 'center' }); doc.setFontSize(8); }
+
     doc.rect(nonconformanceCheckboxX + 15, currentY + 1, checkboxWidth, checkboxWidth);
     doc.text("No", nonconformanceCheckboxX + 15 + checkboxWidth + 2, currentY + 4);
-    if (formData.fairNonconformance === 'No') {
-      doc.setFontSize(6);
-      doc.text("v", nonconformanceCheckboxX + 15 + checkboxCenterOffset, currentY + 1 + checkboxCenterOffset + 1, { align: 'center' });
-      doc.setFontSize(8);
-    }
+    if (formData.fairNonconformance === 'No') { doc.setFontSize(6); doc.text("v", nonconformanceCheckboxX + 15 + checkboxCenterOffset, currentY + 1 + checkboxCenterOffset + 1, { align: 'center' }); doc.setFontSize(8); }
     currentY += box19Height;
-    let row20Heights = [
-      calculateBoxHeight(formData.fairVerifiedBy || "", boxWidth / 2, minBoxHeight),
-      calculateBoxHeight(formData.fairVerifiedDate || "", boxWidth / 2, minBoxHeight)
-    ];
+
+    // Row 20-21
+    let row20Heights = [calculateBoxHeight(formData.fairVerifiedBy || "", boxWidth / 2, minBoxHeight), calculateBoxHeight(formData.fairVerifiedDate || "", boxWidth / 2, minBoxHeight)];
     let maxRow20Height = Math.max(...row20Heights);
+    if (currentY + maxRow20Height > pageHeight - pageMarginBottom) {
+        doc.addPage();
+        currentY = startY;
+    }
     drawBox("20. FAIR VERIFIED BY", formData.fairVerifiedBy || "", marginX, currentY, boxWidth / 2, maxRow20Height);
     drawBox("21. DATE", formData.fairVerifiedDate || "", marginX + boxWidth / 2, currentY, boxWidth / 2, maxRow20Height);
     currentY += maxRow20Height;
-    let row22Heights = [
-      calculateBoxHeight(formData.fairReviewedBy || "", boxWidth / 2, minBoxHeight),
-      calculateBoxHeight(formData.fairReviewedDate || "", boxWidth / 2, minBoxHeight)
-    ];
+
+    // Row 22-23
+    let row22Heights = [calculateBoxHeight(formData.fairReviewedBy || "", boxWidth / 2, minBoxHeight), calculateBoxHeight(formData.fairReviewedDate || "", boxWidth / 2, minBoxHeight)];
     let maxRow22Height = Math.max(...row22Heights);
+    if (currentY + maxRow22Height > pageHeight - pageMarginBottom) {
+        doc.addPage();
+        currentY = startY;
+    }
     drawBox("22. FAIR REVIEWED/APPROVED BY", formData.fairReviewedBy || "", marginX, currentY, boxWidth / 2, maxRow22Height);
     drawBox("23. DATE", formData.fairReviewedDate || "", marginX + boxWidth / 2, currentY, boxWidth / 2, maxRow22Height);
     currentY += maxRow22Height;
-    let row24Heights = [
-      calculateBoxHeight(formData.customerApproval || "", boxWidth / 2, minBoxHeight),
-      calculateBoxHeight(formData.customerApprovalDate || "", boxWidth / 2, minBoxHeight)
-    ];
+    
+    // Row 24-25
+    let row24Heights = [calculateBoxHeight(formData.customerApproval || "", boxWidth / 2, minBoxHeight), calculateBoxHeight(formData.customerApprovalDate || "", boxWidth / 2, minBoxHeight)];
     let maxRow24Height = Math.max(...row24Heights);
+    if (currentY + maxRow24Height > pageHeight - pageMarginBottom) {
+        doc.addPage();
+        currentY = startY;
+    }
     drawBox("24. CUSTOMER APPROVAL", formData.customerApproval || "", marginX, currentY, boxWidth / 2, maxRow24Height);
     drawBox("25. DATE", formData.customerApprovalDate || "", marginX + boxWidth / 2, currentY, boxWidth / 2, maxRow24Height);
     currentY += maxRow24Height;
+
+    // Comments section
     doc.setFontSize(8);
     doc.setFont("helvetica", "normal");
+    const commentsLines = doc.splitTextToSize(formData.comments || "", boxWidth - 4);
+    const commentsHeight = Math.max(20, commentsLines.length * 4 + 6);
+    if (currentY + commentsHeight + 10 > pageHeight - pageMarginBottom) {
+        doc.addPage();
+        currentY = startY;
+    }
     doc.text("26. COMMENTS", marginX + 2, currentY + 4);
     doc.setFontSize(10);
     doc.setFont("helvetica", "bold");
-    const commentsLines = doc.splitTextToSize(formData.comments || "", boxWidth - 4);
-    const commentsHeight = Math.max(20, commentsLines.length * 4 + 6);
     doc.rect(marginX, currentY, boxWidth, commentsHeight);
     doc.text(commentsLines, marginX + 2, currentY + 8);
     currentY += commentsHeight;
+
     doc.save('Form1_FAI_Report.pdf');
-  };
+};
 
   return (
     <ThemeProvider theme={theme}>
