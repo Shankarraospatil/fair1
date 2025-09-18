@@ -7,6 +7,8 @@ import docx
 import io
 import re
 import openpyxl  # add at the top with other imports
+from flask import Response, stream_with_context
+import json
 
 
 app = Flask(__name__)
@@ -218,6 +220,61 @@ def extract_text_from_file():
         import traceback
         traceback.print_exc()
         return jsonify({"error": "Failed to process the file. Check server logs for details."}), 500
+
+@app.route('/api/extract-text-stream', methods=['POST'])
+def extract_text_stream():
+    """
+    Streams rows from a large Excel (xls/xlsx/xlsm) file as JSON array
+    so the frontend can render rows incrementally.
+    """
+    if 'file' not in request.files:
+        return jsonify({"error": "No file part in the request"}), 400
+
+    file = request.files['file']
+    if file.filename == '':
+        return jsonify({"error": "No file selected"}), 400
+
+    filename = file.filename.lower()
+    if not filename.endswith(('.xlsm', '.xlsx', '.xls')):
+        return jsonify({"error": "Only Excel files are supported for streaming"}), 400
+
+    def generate():
+        xlsm_bytes = io.BytesIO(file.read())
+        wb = openpyxl.load_workbook(
+            xlsm_bytes, data_only=True, keep_vba=True, read_only=True
+        )
+        ws = wb["Sheet2"]  # adjust if needed
+
+        # send JSON array start
+        yield '{"extracted_data":['
+        first = True
+        # header row (2nd row)
+        rows = ws.iter_rows(values_only=True)
+        next(rows)             # skip first row
+        header = [h.strip().lower() if isinstance(h, str) else None
+                  for h in next(rows)]
+
+        for r in rows:
+            rd = dict(zip(header, r))
+            op = rd.get("operation")
+            if not op:
+                continue
+            item = {
+                "operation": str(op).strip(),
+                "feature_no": str(rd.get("feature\nnumber") or "").strip(),
+                "drawing_ref": str(rd.get("drawing ref") or "").strip(),
+                "description": str(rd.get("description") or "").strip()
+            }
+            if not first:
+                yield ","
+            first = False
+            yield json.dumps(item)
+
+        yield "]}"
+
+    return Response(stream_with_context(generate()),
+                    mimetype='application/json')
+
 
 @app.route('/api/ocr-image', methods=['POST'])
 def ocr_cropped_image():
