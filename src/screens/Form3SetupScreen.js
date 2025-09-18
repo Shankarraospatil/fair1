@@ -58,6 +58,9 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
   const [imgRotation, setImgRotation] = useState(0);
   const [pdfScale, setPdfScale] = useState(1.2);
   const [pdfRotation, setPdfRotation] = useState(0);
+  const [openDialog, setOpenDialog] = useState(false);
+
+
   
   const isExtractButtonDisabled = !crop?.width || !crop?.height;
 
@@ -592,18 +595,91 @@ const [ipsLoading, setIpsLoading] = useState(false);
     }
   };
   
-  useEffect(() => {
-    if (location.state && location.state.form2Data) {
-      const { partNumber, partName, serialNumber, fairIdentifier } = location.state.form2Data;
-      setValues((prev) => ({
-        ...prev,
-        'top-0': partNumber || '',     // Corresponding to Part Number
-        'top-1': partName || '',      // Corresponding to Part Name
-        'top-2': serialNumber || '',  // Corresponding to Serial Number
-        'top-3': fairIdentifier || '', // Corresponding to FAIR Identifier
-      }));
-    }
-  }, [location.state]);
+useEffect(() => {
+  const savedFull = sessionStorage.getItem("form3Data");   // full save
+  const savedTop = sessionStorage.getItem("form3Top");     // top 4
+  const fullSavedObj = savedFull ? JSON.parse(savedFull) : null;
+  const topSavedObj = savedTop ? JSON.parse(savedTop) : {};
+
+  // ✅ Always prioritize values coming from Form2 if present
+  const fromForm2 = {
+    partNumber: location.state?.form2Data?.partNumber || topSavedObj.partNumber || "",
+    partName: location.state?.form2Data?.partName || topSavedObj.partName || "",
+    serialNumber: location.state?.form2Data?.serialNumber || topSavedObj.serialNumber || "",
+    fairIdentifier: location.state?.form2Data?.fairIdentifier || topSavedObj.fairIdentifier || "",
+  };
+
+  // ✅ Persist top 4 immediately for refresh
+  try {
+    sessionStorage.setItem("form3Top", JSON.stringify(fromForm2));
+  } catch (e) {}
+
+  if (fullSavedObj) {
+    // ✅ Restore everything from save, overwrite top 4 with latest
+    setValues({
+      ...fullSavedObj,
+      "top-0": fromForm2.partNumber,
+      "top-1": fromForm2.partName,
+      "top-2": fromForm2.serialNumber,
+      "top-3": fromForm2.fairIdentifier,
+    });
+  } else {
+    // ✅ No save yet → only top 4, others empty
+    setValues((prev) => ({
+      ...prev,
+      "top-0": fromForm2.partNumber,
+      "top-1": fromForm2.partName,
+      "top-2": fromForm2.serialNumber,
+      "top-3": fromForm2.fairIdentifier,
+    }));
+  }
+}, [location.state]);
+
+
+const performAction = (action) => {
+  if (action === "save") {
+    // Save full form (all fields including top 4)
+    sessionStorage.setItem("form3Data", JSON.stringify(values));
+
+    // Also persist top 4 separately
+    try {
+      const top = {
+        partNumber: values["top-0"] || "",
+        partName: values["top-1"] || "",
+        serialNumber: values["top-2"] || "",
+        fairIdentifier: values["top-3"] || "",
+      };
+      sessionStorage.setItem("form3Top", JSON.stringify(top));
+    } catch (e) {}
+
+    alert("Form 3 data saved locally!");
+  } else if (action === "back") {
+    navigate("/form2setup", { state: { form3Data: values } });
+    try {
+      const top = {
+        partNumber: values["top-0"] || "",
+        partName: values["top-1"] || "",
+        serialNumber: values["top-2"] || "",
+        fairIdentifier: values["top-3"] || "",
+      };
+      sessionStorage.setItem("form3Top", JSON.stringify(top));
+    } catch (e) {}
+  } else if (action === "next") {
+    navigate("/form4setup", { state: { form3Data: values } });
+    try {
+      const top = {
+        partNumber: values["top-0"] || "",
+        partName: values["top-1"] || "",
+        serialNumber: values["top-2"] || "",
+        fairIdentifier: values["top-3"] || "",
+      };
+      sessionStorage.setItem("form3Top", JSON.stringify(top));
+    } catch (e) {}
+  }
+};
+
+
+
 
   const addRow = () => setRows(prev => [...prev, { id: prev.length + 1 }]);
  
@@ -729,7 +805,7 @@ const [ipsLoading, setIpsLoading] = useState(false);
     }
   };
   
-  const handlePdfExport = () => {
+const handlePdfExport = () => {
     console.log('Values object:', values); // Add this line
   const doc = new jsPDF("p", "mm", "a4");
   let yPos = 15;
@@ -1017,42 +1093,123 @@ const textLines = [
   
 
   const generateExcel = () => {
-    const form1Data = [
-      ['Form 1'], ['Field', 'Value'],
-      ['Part Number', values['top-0'] || ''], ['Part Name', values['top-1'] || ''],
-      ['Serial Number', values['top-2'] || ''], ['FAIR ID', values['top-3'] || ''],
-    ];
-
-    const form3Data = [
-      ['Form 3'],
-      ['Char. No.', 'Reference Location', 'Characteristic Designator', 'Requirement', 'Results', 'Designed / Qualified Tooling', 'Nonconformance Number', 'Additional Data / Comments'],
-      ...rows.map((_, index) => {
-        let results = resultsValue[index] || '';
-        // Add secondary results to the same cell for a clean sheet
-        if (secondaryResults[index]) {
-          results += ` - ${secondaryResults[index]}`;
-        }
-        return [
-          index + 1,
-          values[`cell-${index}-1`] || '',
-          values[`cell-${index}-2`] || '',
-          //values[`cell-${index}-3`] || '',
-          `Desc: ${values[`req-desc-${index}`] || ''} | Tol: ${values[`req-tol-${index}`] || ''} | GD&T: ${values[`req-gdt-${index}`] || ''} | Units: ${values[`req-units-${index}`] || ''}`,
-          results,
-          values[`cell-${index}-5`] || '',
-          values[`cell-${index}-6`] || '',
-          values[`cell-${index}-7`] || ''
+        const form1Data = [
+          ["Form 1"],
+          ["Field", "Value"],
+          ["Part Number", values["top-0"] || ""],
+          ["Part Name", values["top-1"] || ""],
+          ["Serial Number", values["top-2"] || ""],
+          ["FAIR ID", values["top-3"] || ""],
         ];
-      })
-    ];
-
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(form1Data), 'Form 1');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(form3Data), 'Form 3');
-
-    const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-    saveAs(new Blob([wbout], { type: 'application/octet-stream' }), 'Form3_FAIR.xlsx');
-  };
+    
+        const form3HeaderRow1 = [
+          "Char. No.",
+          "Reference Location",
+          "Characteristic Designator",
+          "Requirement",
+          "",
+          "",
+          "",
+          "Bonus Tolerance",
+          "Results",
+          "Designed / Qualified Tooling",
+          "Nonconformance Number",
+          "Comments",
+        ];
+    
+        const form3HeaderRow2 = [
+          "",
+          "",
+          "",
+          "Description / Note text",
+          "Specification",
+          "GD&T Callout",
+          "Unit of measurement",
+          "",
+          "",
+          "",
+          "",
+          "",
+        ];
+    
+        const form3Data = [
+          ["Form 3 - Characteristic Accountability, Verification and Compatibility Evaluation"],
+          form3HeaderRow1,
+          form3HeaderRow2,
+          ...rows.map((_, index) => {
+            let results = resultsValue[index] || "";
+            if (resultsValue[index] === "Attribute" || resultsValue[index] === "Variable") {
+              results = secondaryResults[index] || "";
+            }
+    
+            // Correctly retrieve the dropdown values based on the console output
+            const characteristicDesignator = values[`cell-desig-${index}`] || ""; // Assuming this key for designator
+            const specification = values[`req-tol-${index}`] || ""; 
+            const unit = values[`req-units-${index}`] || "";
+    
+            // Specification handling and GD&T
+            if (specification === "Tolerance") {
+              const plusTolerance = values[`req-plus-tol-${index}`] || "";
+              const minusTolerance = values[`req-minus-tol-${index}`] || "";
+              results = `+${plusTolerance} / -${minusTolerance}`;
+            } else if (specification === "Units") {
+              results = values[`req-units-${index}`] || "";
+            }
+            
+            let gdtText = "";
+            const gdtValue = values[`req-gdt-${index}`];
+            if (typeof gdtValue === "object" && gdtValue.text) {
+              gdtText = gdtValue.text;
+            } else if (typeof gdtValue === "string") {
+              gdtText = gdtValue;
+            }
+    
+            const bonusTolerance = values[`req-bonus-${index}`] || "";
+            const charNo1 = values[`cell-char-${index}`] || "";
+            const charNo2 = values[`cell-bubble-${index}`] || "";
+            const combinedCharNo = charNo2 ? `${charNo1}#${charNo2}` : charNo1;
+    
+            return [
+              combinedCharNo,
+              values[`cell-${index}-1`] || "", 
+              characteristicDesignator, 
+              values[`req-desc-${index}`] || "", 
+              specification, 
+              gdtText, 
+              unit, 
+              bonusTolerance, 
+              results, 
+              values[`cell-${index}-5`] || "", 
+              values[`cell-${index}-6`] || "", 
+              values[`cell-${index}-7`] || ""
+            ];
+          })
+        ];
+    
+        const wb = XLSX.utils.book_new();
+        const form1Sheet = XLSX.utils.aoa_to_sheet(form1Data);
+        const form3Sheet = XLSX.utils.aoa_to_sheet(form3Data);
+    
+        if (!form3Sheet["!merges"]) form3Sheet["!merges"] = [];
+        form3Sheet["!merges"].push({ s: { r: 0, c: 0 }, e: { r: 0, c: 11 } });
+    
+        form3Sheet["!merges"].push({ s: { r: 1, c: 0 }, e: { r: 2, c: 0 } });
+        form3Sheet["!merges"].push({ s: { r: 1, c: 1 }, e: { r: 2, c: 1 } });
+        form3Sheet["!merges"].push({ s: { r: 1, c: 2 }, e: { r: 2, c: 2 } });
+        form3Sheet["!merges"].push({ s: { r: 1, c: 3 }, e: { r: 1, c: 6 } });
+        form3Sheet["!merges"].push({ s: { r: 1, c: 7 }, e: { r: 2, c: 7 } });
+        form3Sheet["!merges"].push({ s: { r: 1, c: 8 }, e: { r: 2, c: 8 } });
+        form3Sheet["!merges"].push({ s: { r: 1, c: 9 }, e: { r: 2, c: 9 } });
+        form3Sheet["!merges"].push({ s: { r: 1, c: 10 }, e: { r: 2, c: 10 } });
+        form3Sheet["!merges"].push({ s: { r: 1, c: 11 }, e: { r: 2, c: 11 } });
+    
+        XLSX.utils.book_append_sheet(wb, form1Sheet, "Form 1");
+        XLSX.utils.book_append_sheet(wb, form3Sheet, "Form 3");
+    
+        const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+        saveAs(new Blob([wbout], { type: "application/octet-stream" }), "Form3_FAIR.xlsx");
+    };
+    
 
   return (
     <Box sx={{ padding: 4, backgroundColor: '#f5f5f5', minHeight: '100vh', color: 'black' }}>
@@ -1570,6 +1727,16 @@ const textLines = [
 >
   Download PDF
 </Button>
+
+<Button 
+  variant="contained" 
+  color="primary" 
+  onClick={() => performAction("save")}
+  sx={{ mr: 2 }}
+>
+  Save
+</Button>
+
 
 
    <Button
