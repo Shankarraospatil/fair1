@@ -257,11 +257,23 @@ def extract_text_stream():
         for r in rows:
             rd = dict(zip(header, r))
             op = rd.get("operation")
+            feature_no_raw = rd.get("feature\nnumber")
+            
+            # --- START of the new, more flexible filtering logic ---
+            feature_no = str(feature_no_raw).strip() if feature_no_raw else ""
+            
+            # This regex pattern checks if the string contains at least one digit,
+            # and does NOT contain any alphabetic characters.
+            # It will match "2", "41", "140-1", "23-1", but not "VI" or "ABC".
+            if not feature_no or not re.search(r'\d', feature_no) or re.search(r'[a-zA-Z]', feature_no):
+                continue
+            
+            # --- END of the new filtering logic ---
             if not op:
                 continue
             item = {
                 "operation": str(op).strip(),
-                "feature_no": str(rd.get("feature\nnumber") or "").strip(),
+                "feature_no": feature_no,
                 "drawing_ref": str(rd.get("drawing ref") or "").strip(),
                 "description": str(rd.get("description") or "").strip()
             }
