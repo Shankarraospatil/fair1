@@ -96,6 +96,7 @@ const newRow = {
   field1: '',
   field2: '',
   field3: '', // supplier
+  vendorCode: '',
   customerApproval: '',
   certNumbers: ["",],
   refDoc: '',
@@ -701,9 +702,9 @@ export default function Form2SetupScreen() {
     partName: '',
     serialNumber: '',
     fairIdentifier: '',
-    materials: [{ field0: '', field1: '', field2: '', field3: '', customerApproval: '', certNumbers: ["",], refDoc: '', refDocFile: null, refDocText: '', refDocFile2: null, refDocText2: '' }],
-    processes: [{ field0: '', field1: '', field2: '', field3: '', customerApproval: '', certNumbers: ["",], refDoc: '', refDocFile: null, refDocText: '', refDocFile2: null, refDocText2: '' }],
-    inspections: [{ field0: '', field1: '', field2: '', field3: '', customerApproval: '', certNumbers: ["",], refDoc: '', refDocFile: null, refDocText: '', refDocFile2: null, refDocText2: '' }],
+    materials: [{ field0: '', field1: '', field2: '', field3: '', customerApproval: '', certNumbers: ["",], refDoc: '', refDocFile: null, refDocText: '', refDocFile2: null, refDocText2: '', newRow }],
+    processes: [{ field0: '', field1: '', field2: '', field3: '', customerApproval: '', certNumbers: ["",], refDoc: '', refDocFile: null, refDocText: '', refDocFile2: null, refDocText2: '', newRow }],
+    inspections: [{ field0: '', field1: '', field2: '', field3: '', customerApproval: '', certNumbers: ["",], refDoc: '', refDocFile: null, refDocText: '', refDocFile2: null, refDocText2: '', newRow }],
     functionalTestNumber: '',
     acceptanceReportNumber: '',
     comments: '',
@@ -812,6 +813,8 @@ const setField = useCallback((name, value, index, section) => {
         if (!row.field3) missing.push(`${section} row ${index + 1}: 8. Supplier`);
         if (!row.customerApproval) missing.push(`${section} row ${index + 1}: 9. Customer Approval Verification`);
         if (!row.certNumbers || row.certNumbers.every(cert => !cert)) missing.push(`${section} row ${index + 1}: 10. Certificate of Conformance Number`);
+        if (row.customerApproval === 'Yes' && !row.vendorCode) {
+          missing.push(`${section} row ${index + 1}: 8. Vendor Code`);}
       });
     });
   
@@ -1245,6 +1248,7 @@ if (isSupplierField) {
 
             return (
               <TableCell key={i} sx={{ border: '1px solid #ccc', minWidth: i === 0 ? 150 : 'auto' }}>
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                 <FieldWithDismissableHelper
   label=""
   name={fieldName}
@@ -1285,7 +1289,21 @@ if (isSupplierField) {
     : {}
 }
 
+
 />
+
+{/* CONDITIONAL VENDOR CODE FIELD within the same cell */}
+{isSupplierField && row.customerApproval === 'Yes' && (
+                                    <SmartTextField
+                                        label="Vendor Code"
+                                        name="vendorCode"
+                                        formData={row.vendorCode || ''}
+                                        setField={(name, value) => setField('vendorCode', value, index, section)}
+                                        error={!row.vendorCode}
+                                        helperText={!row.vendorCode ? 'Please enter the vendor code.' : ''}
+                                    />
+                                )}
+                            </Box>
 
               </TableCell>
             );
@@ -1352,6 +1370,8 @@ if (isSupplierField) {
 
           {/* Customer Approval Dropdown */}
           <TableCell sx={{ border: '1px solid #ccc' }}>{customerApprovalDropdown(section, index)}</TableCell>
+          
+          
 
           {/* Certificate Number (Field 10) with SmartTextField */}
           <TableCell sx={{ border: '1px solid #ccc' }}>
