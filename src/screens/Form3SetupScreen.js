@@ -23,6 +23,123 @@ import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import axios from 'axios';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { TablePagination } from '@mui/material';
+
+// ---- Helpers: numeric + tolerance acceptance -------------------
+const EPS = 1e-9;
+
+function toNum(v) {
+  if (v === "" || v == null) return null;
+  const n = Number(String(v).replace(/[^\d.+-]/g, ""));
+  return Number.isFinite(n) ? n : null;
+}
+
+function equalWithin(a, b, eps = EPS) {
+  if (a == null || b == null) return false;
+  return Math.abs(a - b) <= eps;
+}
+
+
+function acceptanceModel(req) {
+  if (!req || !req.toleranceType) return { mode: "none", kind: "none" };
+
+  const mode = (req.toleranceType || "").toLowerCase();
+  const nominal = toNum(req.nominal);
+  const plus = toNum(req.plus);
+  const minus = toNum(req.minus);
+  const minv = toNum(req.min);
+  const maxv = toNum(req.max);
+
+  switch (mode) {
+    case "symmetrical":
+      if (nominal == null || plus == null) return { mode, kind: "none" };
+      return { mode, kind: "band", lo: nominal - plus, hi: nominal + plus };
+
+    case "bilateral":
+      if (nominal == null) return { mode, kind: "none" };
+      return {
+        mode,
+        kind: "band",
+        lo: minus == null ? nominal : nominal - minus,
+        hi: plus == null ? nominal : nominal + plus,
+      };
+
+    // Your definitions:
+    case "unilateral upper": {
+      const upperAbs = toNum(req.upper);
+      if (upperAbs != null) return { mode, kind: "lte", threshold: upperAbs };
+      if (nominal == null || plus == null) return { mode, kind: "none" };
+      return { mode, kind: "lte", threshold: nominal + plus };
+    }
+    case "unilateral lower": {
+      const lowerAbs = toNum(req.lower);
+      if (lowerAbs != null) return { mode, kind: "gte", threshold: lowerAbs };
+      if (nominal == null || minus == null) return { mode, kind: "none" };
+      return { mode, kind: "gte", threshold: nominal - minus };
+    }
+    case "basic dimension": {
+      if (nominal == null) return { mode, kind: "none" };
+      return { mode, kind: "eq", threshold: nominal };
+    }
+
+    case "range inclusion":
+      if (minv == null || maxv == null) return { mode, kind: "none" };
+      return {
+        mode,
+        kind: "band",
+        lo: Math.min(minv, maxv),
+        hi: Math.max(minv, maxv),
+      };
+
+    default:
+      return { mode: "none", kind: "none" };
+  }
+}
+
+function passesAcceptance(measured, model) {
+  const x = toNum(measured);
+  if (x == null || !model || model.kind === "none") return null; // unknown
+
+  switch (model.kind) {
+    case "band":
+      return x + EPS >= model.lo && x - EPS <= model.hi;
+    case "lte":
+      return x - EPS <= model.threshold;
+    case "gte":
+      return x + EPS >= model.threshold;
+    case "eq":
+      return Math.abs(x - model.threshold) <= EPS;
+    default:
+      return null;
+  }
+}
+
+// ---- Series grouping -------------------------------------------
+function featureBaseKey(featureNo) {
+  if (!featureNo) return null;
+  return String(featureNo).trim().split("-")[0]; // "44-5.2" -> "44"
+}
+
+/** Build series stats: min/max by base key among numeric measured values */
+
+
+// Tailwind classes for backgrounds/borders; adjust to your palette
+const COLORS = {
+  seriesMinIn: "bg-blue-100",      // light blue
+  seriesMinOut: "bg-pink-100",     // light pink
+  seriesMaxIn: "bg-blue-400",      // dark blue
+  seriesMaxOut: "bg-pink-400",     // dark pink
+  indepOut: "bg-red-100",          // light red
+};
+
+/**
+ * Decide cell color for a row:
+ * - rows: all rows
+ * - i: current index
+ * - seriesStats: Map from buildSeriesStats
+ */
+
+
 
 // --- helper to clean up spoken text ---
 const processSpokenText = (text) =>
@@ -37,8 +154,46 @@ const processSpokenText = (text) =>
     .replace(/\bpercent\b/gi, '%')
     .replace(/\band\b/gi, '')
     .trim();
+// ---- helper to normalize feature numbers like backend (ADD) ----
+const normalizeFeatureNo = (s) =>
+  s ? String(s).replace(/[^0-9\-]/g, "").trim() : "";
+// Return only the first actual value when a cell contains multiple readings
+// Keep only the first actual value from a cell that has multiple readings
+// Parse the leading "series base" from a feature number, e.g. "44-5.2" -> "44"
+const getSeriesBase = (feat) => {
+  if (!feat) return "";
+  const m = String(feat).trim().match(/^(\d+)/);
+  return m ? m[1] : "";
+};
 
-const SmartTextField = React.memo(({ label, name, formData, setField, multiline, rows, allowSnapshot }) => {
+// Extract a numeric value from any "Actual" text (first number only)
+const numberFromValue = (val) => {
+  if (val == null) return NaN;
+  const m = String(val).match(/[+-]?\d+(?:\.\d+)?/);
+  return m ? parseFloat(m[0]) : NaN;
+};
+
+const pickFirstActual = (val) => {
+  if (!val) return "";
+  if (Array.isArray(val)) return String(val[0] ?? "").trim();
+  const s = String(val).trim();
+  const m = s.match(/[+-]?\d+(?:\.\d+)?/);
+  if (m) return m[0];
+  return s.split(/[,;|\s/]+/)[0].trim();
+};
+
+
+
+const formatRange = (min, max) => {
+  if (min == null || max == null) return "";
+  return `${min} - ${max}`;
+};
+
+
+
+
+
+const SmartTextField = React.memo(({ label, name, formData, setField, multiline, rows, allowSnapshot, sx }) => {
   const [showIcons, setShowIcons] = useState(false);
   const fileRef = useRef(null);
   const [imageSrc, setImageSrc] = useState(null);
@@ -59,6 +214,8 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
   const [pdfScale, setPdfScale] = useState(1.2);
   const [pdfRotation, setPdfRotation] = useState(0);
   const [openDialog, setOpenDialog] = useState(false);
+  
+
 
 
   
@@ -388,6 +545,7 @@ return (
     )}
 
     <TextField
+    sx={sx}
       fullWidth
       size="small"
       label={label}
@@ -575,13 +733,282 @@ export default function Form3SetupScreen() {
   // ⬇️ Add this at the top with your other states
 const [ipsFile, setIpsFile] = useState(null);
 const [ipsLoading, setIpsLoading] = useState(false);
+// ---- CMM state (ADD) ----
+const [cmmMap, setCmmMap] = useState({}); // { normalizedFeatureNo: "actualValue" }
+const [cmmFile, setCmmFile] = useState(null);
+const [cmmLoading, setCmmLoading] = useState(false);
+const [cmmRangeMap, setCmmRangeMap] = useState({});
+const handleSubmit = () => {
+  // TODO: replace with real submit logic (API call, etc.)
+  alert("Form 3 submitted.");
+  };
+
 
   const [resultsValue, setResultsValue] = useState({});
   const [secondaryResults, setSecondaryResults] = useState({}); // New state for nested values
   const [extraField, setExtraField] = useState({});
   const [values, setValues] = useState({}); // holds all SmartTextField values
   const location = useLocation();
+
   const navigate = useNavigate();
+  const [page, setPage] = useState(0);
+  
+  // === Series min/max coloring (lives in the parent) ===
+const [seriesExtrema, setSeriesExtrema] = useState({});
+ 
+
+const getFeatureRawForRow = useCallback(
+  (rowIndex) =>
+    (values?.[`cell-bubble-${rowIndex}`] ||
+     values?.[`cell-char-${rowIndex}`] ||
+     "").toString(),
+  [values]
+);
+
+const getVariableAutoValueForRow = useCallback(
+  (rowIndex) => {
+    const featureRaw = getFeatureRawForRow(rowIndex);
+    const key = normalizeFeatureNo(featureRaw);
+    const v = secondaryResults?.[rowIndex] ?? (key ? cmmMap?.[key] : "");
+    return pickFirstActual(v);
+  },
+  [getFeatureRawForRow, secondaryResults, cmmMap]
+);
+
+// If you keep dynamic row count:
+const getAllRowIndices = useCallback(() => {
+  const idx = new Set();
+  Object.keys(values || {}).forEach((k) => {
+    const m =
+      k.match(/^cell-(?:char|bubble)-(\d+)$/) ||
+      k.match(/^cell-(\d+)-\d+$/) ||
+      k.match(/^req-(?:desc|tol)-(\d+)$/);
+    if (m && m[1]) idx.add(parseInt(m[1], 10));
+  });
+  if (typeof rows === "number" && rows > 0) {
+    for (let r = 1; r <= rows; r++) idx.add(r);
+  }
+  return Array.from(idx);
+}, [values, rows]);
+
+useEffect(() => {
+  const groups = {};
+  const rowIndices = getAllRowIndices();
+
+  for (const r of rowIndices) {
+    if (resultsValue?.[r] !== "Variable") continue;
+
+    const featureRaw = getFeatureRawForRow(r);
+    const base = getSeriesBase(featureRaw);
+    if (!base) continue;
+
+    const valStr = getVariableAutoValueForRow(r);
+    const num = numberFromValue(valStr);
+    if (!Number.isFinite(num)) continue;
+
+    if (!groups[base]) groups[base] = [];
+    groups[base].push(num);
+  }
+
+  const ext = {};
+  for (const [base, arr] of Object.entries(groups)) {
+    if (arr.length < 2) continue;          // only color true series
+   let min = arr[0], max = arr[0];
+    for (let i = 1; i < arr.length; i++) {
+      if (arr[i] < min) min = arr[i];
+      if (arr[i] > max) max = arr[i];
+    }
+    if (min === max) continue;              // all identical values → no highlight
+    ext[base] = { min, max };
+  }
+  setSeriesExtrema(ext);
+}, [resultsValue, secondaryResults, getAllRowIndices, getFeatureRawForRow, getVariableAutoValueForRow]);
+
+const getRequirementsForRow = useCallback((rowIndex) => {
+  const tol = (values[`req-tol-${rowIndex}`] || "").toLowerCase();
+
+  switch (tol) {
+    case "symmetrical":
+      return {
+        toleranceType: "symmetrical",
+        nominal: values[`req-sym-nom-${rowIndex}`],
+        plus:    values[`req-sym-tol-${rowIndex}`],
+      };
+
+    case "bilateral":
+      return {
+        toleranceType: "bilateral",
+        nominal: values[`req-bilat-nom-${rowIndex}`],
+        plus:    values[`req-bilat-high-${rowIndex}`],
+        minus:   values[`req-bilat-low-${rowIndex}`],
+      };
+
+    case "unilateral upper":
+      // absolute ≤ threshold
+      return { toleranceType: "unilateral upper", upper: values[`req-upper-${rowIndex}`] };
+
+    case "unilateral lower":
+      // absolute ≥ threshold
+      return { toleranceType: "unilateral lower", lower: values[`req-lower-${rowIndex}`] };
+
+    case "basic dimension":
+      return { toleranceType: "basic dimension", nominal: values[`req-basic-${rowIndex}`] };
+
+    case "range inclusive":
+      return {
+        toleranceType: "range inclusion",
+        min: values[`req-range-low-${rowIndex}`],
+        max: values[`req-range-up-${rowIndex}`],
+      };
+
+    default:
+      return { toleranceType: "none" };
+  }
+}, [values]);
+
+// % deviation from the relevant bound when OUT OF RANGE.
+// Returns a number (0..∞) or null if we can't compute.
+function deviationPercentFromBound(x, model) {
+  if (!model || x == null) return null;
+
+  // choose the violated bound based on the model
+  let bound = null;
+  if (model.kind === "band") {
+    if (x < model.lo) bound = model.lo;
+    else if (x > model.hi) bound = model.hi;
+    else return 0; // in range
+  } else if (model.kind === "lte") {
+    if (x <= model.threshold) return 0;
+    bound = model.threshold;
+  } else if (model.kind === "gte") {
+    if (x >= model.threshold) return 0;
+    bound = model.threshold;
+  } else if (model.kind === "eq") {
+    // treat the target value as the "bound"
+    bound = model.threshold;
+    if (Math.abs(x - bound) <= EPS) return 0;
+  } else {
+    return null;
+  }
+
+  // guard against 0 to avoid division-by-zero explosions
+  const denom = Math.abs(bound) > EPS ? Math.abs(bound) : 1;
+  return Math.abs((x - bound) / denom) * 100;
+}
+
+// REPLACE your existing getSeriesStyleForRow with this:
+const getSeriesStyleForRow = useCallback(
+  (rowIndex) => {
+    // Only color for Variable
+    if (resultsValue?.[rowIndex] !== "Variable") return {};
+
+    // Feature + series extrema you already compute
+    const featureRaw = getFeatureRawForRow(rowIndex);
+    const base = getSeriesBase(featureRaw);
+    const ext = base ? seriesExtrema?.[base] : null;
+
+    // Measured value in Field 9 (Variable)
+    const measured = numberFromValue(getVariableAutoValueForRow(rowIndex));
+    if (!Number.isFinite(measured)) return {};
+
+    // ---- Field 8 acceptance (from your tolerance dropdown) ----
+    // Try to read requirements for this row. If you store them elsewhere,
+    // replace the line below with your own getter.
+    const req = getRequirementsForRow(rowIndex);
+
+
+    const model = acceptanceModel(req);                 // uses your helper
+    const inRange = passesAcceptance(measured, model);  // true | false | null
+
+    // --- helpers ---
+    const EPS_LOCAL = 1e-9;
+    const isEq = (a, b) => a != null && b != null && Math.abs(a - b) <= EPS_LOCAL;
+
+    // ---------------- Independent feature numbers ----------------
+    // No series extrema (or only one item): only color when OUT of range (light red)
+    
+ // helper to style MUI TextField root
+const root = (bg, dark=false) => ({
+  "& .MuiInputBase-root": { backgroundColor: bg },
+  ...(dark ? { "& .MuiInputBase-input": { color: "#fff" } } : {}),
+});
+
+// ---------------- Independent feature numbers ----------------
+if (!ext || ext.min === ext.max || (ext.count != null && ext.count < 2)) {
+  if (inRange === false) {
+    // NEW: near-miss = yellow if within 10% of the violated bound
+    const pct = deviationPercentFromBound(measured, model);
+    if (pct != null && pct <= 10) {
+      return root("#FEF08A"); // yellow
+    }
+    return root("#F87171");   // red (as before)
+  }
+  return {};
+}
+
+
+    // ---------------- Series feature numbers ----------------
+    const { min, max } = ext;
+
+    // If value is max in the series
+    if (isEq(measured, max)) {
+   return inRange === false ? root("#F472B6", true) : root("#5282B8", true);
+ }
+
+    // If value is min in the series
+    if (isEq(measured, min)) {
+   return inRange === false ? root("#FCE7F3") : root("#e6f2ff");
+ }
+
+    // Non-extreme series values: no color
+    return {};
+  },
+  [
+    resultsValue,
+    getFeatureRawForRow,
+    seriesExtrema,
+    getVariableAutoValueForRow,
+    rows,                   // include if you use rows[rowIndex]?.requirements
+  ]
+);
+
+const getAttributeStyleForRow = useCallback((rowIndex) => {
+  if (resultsValue?.[rowIndex] !== "Attribute") return {};
+
+  const raw = (secondaryResults?.[rowIndex] ?? "")
+    .toString()
+    .trim()
+    .toLowerCase();
+
+  const isFail =
+    raw === "fail" ||
+    raw === "failed" ||
+    raw === "ng" ||
+    raw === "no" ||
+    raw === "not ok" ||
+    raw === "nok";
+
+  // Style the root of the Select directly (works for MUI Select)
+  return isFail
+    ? {
+        backgroundColor: "#F87171",
+        color: "#fff",
+        fontWeight: 600,
+        ".MuiOutlinedInput-notchedOutline": { borderColor: "#e11d48" },
+      }
+    : {};
+}, [resultsValue, secondaryResults]);
+
+
+
+
+  // Tracks the current page index
+const [rowsPerPage, setRowsPerPage] = useState(50); // Number of rows per page
+const displayedRows = rows.slice(
+  page * rowsPerPage,
+  page * rowsPerPage + rowsPerPage
+);
+//const trueRowIndex = page * rowsPerPage + rowIndex;
   // ---- auto-scroll refs/hooks ----
 const rowsEndRef = useRef(null);
 
@@ -757,11 +1184,24 @@ useEffect(() => {
          return updated;
        });
      };
-  const handleResultsChange = (rowIndex, value) => {
-    setResultsValue(prev => ({ ...prev, [rowIndex]: value }));
-    // Clear secondary results when the primary is changed
+ // ---- Results change with auto-fill for Variable (REPLACE) ----
+const handleResultsChange = (rowIndex, value) => {
+  setResultsValue(prev => ({ ...prev, [rowIndex]: value }));
+
+  if (value === "Variable") {
+    // Use balloon/feature number from the row to look up in CMM map
+    const featureRaw =
+      values[`cell-bubble-${rowIndex}`] || values[`cell-char-${rowIndex}`] || "";
+    const key = normalizeFeatureNo(featureRaw);
+    const autoVal = pickFirstActual((key && cmmMap[key]) ? cmmMap[key] : "");
+
+    setSecondaryResults(prev => ({ ...prev, [rowIndex]: autoVal }));
+  } else {
+    // Behave exactly as before for non-variable
     setSecondaryResults(prev => ({ ...prev, [rowIndex]: null }));
-  };
+  }
+};
+
 
   const handleSecondaryResultsChange = (rowIndex, value) => {
     setSecondaryResults(prev => ({ ...prev, [rowIndex]: value }));
@@ -833,10 +1273,433 @@ useEffect(() => {
       setIpsLoading(false);
     }
   };
+  // ---- Upload + parse CMM (ADD) ----
+const handleCmmUpload = async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+
+  setCmmFile(file);
+  setCmmLoading(true);
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch("http://127.0.0.1:5000/api/parse-cmm", {
+      method: "POST",
+      body: fd,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || "Failed to parse CMM report");
+    setCmmMap(Object.fromEntries(
+  Object.entries(data.feature_actual_map || {}).map(([k, v]) => [k, pickFirstActual(v)])
+));
+
+// ✅ make sure to also reset and store the range map
+setCmmRangeMap(data.feature_range_map || {});
+
+// NEW: auto-mark rows that appear in the CMM as "Variable" + prefill their values
+//      BUT skip any feature numbers the CMM labeled "Refer Only"
+const fa = data.feature_actual_map || {};
+const fr = data.feature_range_map || {};
+const skipKeys = new Set((data.refer_only_keys || []).map(k => String(k))); // <-- from backend
+
+// Build list of row indices from current form fields
+const rowIndices = Array.from(
+  new Set(
+    Object.keys(values || {})
+      .map(k => {
+        const m = k.match(/^cell-(?:bubble|char)-(\d+)$/);
+        return m ? Number(m[1]) : null;
+      })
+      .filter(i => i !== null)
+  )
+);
+
+// 1) Mark rows as "Variable" when in CMM, but UNDO for Refer Only
+setResultsValue(prev => {
+  const next = { ...prev };
+  for (const i of rowIndices) {
+    const featureRaw =
+      values[`cell-bubble-${i}`] || values[`cell-char-${i}`] || "";
+    const key = normalizeFeatureNo(featureRaw);
+    if (!key) continue;
+
+    if (skipKeys.has(key)) {
+      // ⛔ Ensure we remove any prior "Variable" state for Refer Only rows
+      if (next[i] === "Variable") delete next[i];
+      continue;
+    }
+
+    if (fa[key] != null || fr[key] != null) {
+      next[i] = "Variable";
+    }
+  }
+  return next;
+});
+
+// 2) Prefill textbox (range or first actual), but CLEAR for Refer Only
+setSecondaryResults(prev => {
+  const next = { ...prev };
+  for (const i of rowIndices) {
+    const featureRaw =
+      values[`cell-bubble-${i}`] || values[`cell-char-${i}`] || "";
+    const key = normalizeFeatureNo(featureRaw);
+    if (!key) continue;
+
+    if (skipKeys.has(key)) {
+      delete next[i]; // remove any prior filled value
+      continue;
+    }
+
+    const rng = fr[key];
+    if (rng && rng.min != null && rng.max != null && rng.min !== rng.max) {
+      next[i] = `${rng.min} - ${rng.max}`;
+    } else if (fa[key] != null) {
+      next[i] = pickFirstActual(fa[key]);
+    }
+  }
+  return next;
+});
+
+
+
+
+
+
+
+
+
+  } catch (err) {
+    console.error("CMM upload failed:", err);
+    alert(err.message || "Failed to parse CMM report.");
+  } finally {
+    setCmmLoading(false);
+    // allow re-select of same file
+    if (e?.target) e.target.value = "";
+  }
+};
+
   
   
 const handlePdfExport = () => {
-    console.log('Values object:', values); // Add this line
+    
+  // =========================================================================
+  // 1. HELPER FUNCTIONS (COPIED FROM Form3SetupScreen.js)
+  // =========================================================================
+  
+  const EPS = 1e-9;
+  const EPS_LOCAL = 1e-9;
+  
+  function toNum(v) {
+      if (v === "" || v == null) return null;
+      const n = Number(String(v).replace(/[^\d.+-]/g, ""));
+      return Number.isFinite(n) ? n : null;
+  }
+
+  const numberFromValue = (val) => {
+      if (val == null) return NaN;
+      const m = String(val).match(/[+-]?\d+(?:\.\d+)?/);
+      return m ? parseFloat(m[0]) : NaN;
+  };
+  
+  const pickFirstActual = (val) => {
+      if (!val) return "";
+      if (Array.isArray(val)) return String(val[0] ?? "").trim();
+      const s = String(val).trim();
+      const m = s.match(/[+-]?\d+(?:\.\d+)?/);
+      if (m) return m[0];
+      return s.split(/[,;|\s/]+/)[0].trim();
+  };
+  
+  const getSeriesBase = (feat) => {
+      if (!feat) return "";
+      const m = String(feat).trim().match(/^(\d+)/);
+      return m ? m[1] : "";
+  };
+
+  const isEq = (a, b) => a != null && b != null && Math.abs(a - b) <= EPS_LOCAL;
+
+  // --- Core Acceptance Logic ---
+  function acceptanceModel(req) {
+      if (!req || !req.toleranceType) return { mode: "none", kind: "none" };
+
+      const mode = (req.toleranceType || "").toLowerCase();
+      const nominal = toNum(req.nominal);
+      const plus = toNum(req.plus);
+      const minus = toNum(req.minus);
+      const minv = toNum(req.min);
+      const maxv = toNum(req.max);
+
+      switch (mode) {
+          case "symmetrical":
+              if (nominal == null || plus == null) return { mode, kind: "none" };
+              return { mode, kind: "band", lo: nominal - plus, hi: nominal + plus };
+
+          case "bilateral":
+              if (nominal == null) return { mode, kind: "none" };
+              return {
+                  mode,
+                  kind: "band",
+                  lo: minus == null ? nominal : nominal - minus,
+                  hi: plus == null ? nominal : nominal + plus,
+              };
+          case "unilateral upper": {
+              const upperAbs = toNum(req.upper);
+              if (upperAbs != null) return { mode, kind: "lte", threshold: upperAbs };
+              // Fallback logic not implemented for PDF as it relies on nominal/plus fields
+              return { mode, kind: "none" }; 
+          }
+          case "unilateral lower": {
+              const lowerAbs = toNum(req.lower);
+              if (lowerAbs != null) return { mode, kind: "gte", threshold: lowerAbs };
+              // Fallback logic not implemented for PDF as it relies on nominal/minus fields
+              return { mode, kind: "none" }; 
+          }
+          case "basic dimension": {
+              if (nominal == null) return { mode, kind: "none" };
+              return { mode, kind: "eq", threshold: nominal };
+          }
+
+          case "range inclusive":
+              if (minv == null || maxv == null) return { mode, kind: "none" };
+              return {
+                  mode,
+                  kind: "band",
+                  lo: Math.min(minv, maxv),
+                  hi: Math.max(minv, maxv),
+              };
+
+          default:
+              return { mode: "none", kind: "none" };
+      }
+  }
+
+  function passesAcceptance(measured, model) {
+      const x = toNum(measured);
+      if (x == null || !model || model.kind === "none") return null;
+
+      switch (model.kind) {
+          case "band":
+              return x + EPS >= model.lo && x - EPS <= model.hi;
+          case "lte":
+              return x - EPS <= model.threshold;
+          case "gte":
+              return x + EPS >= model.threshold;
+          case "eq":
+              return Math.abs(x - model.threshold) <= EPS;
+          default:
+              return null;
+      }
+  }
+  
+  function deviationPercentFromBound(x, model) {
+      if (!model || x == null) return null;
+
+      let bound = null;
+      if (model.kind === "band") {
+          if (x < model.lo) bound = model.lo;
+          else if (x > model.hi) bound = model.hi;
+          else return 0;
+      } else if (model.kind === "lte") {
+          if (x - EPS <= model.threshold) return 0;
+          bound = model.threshold;
+      } else if (model.kind === "gte") {
+          if (x + EPS >= model.threshold) return 0;
+          bound = model.threshold;
+      } else if (model.kind === "eq") {
+          bound = model.threshold;
+          if (Math.abs(x - bound) <= EPS) return 0;
+      } else {
+          return null;
+      }
+
+      const denom = Math.abs(bound) > EPS ? Math.abs(bound) : 1;
+      return Math.abs((x - bound) / denom) * 100;
+  }
+
+  const getRequirementsForRow = (rowIndex) => {
+      const tol = (values[`req-tol-${rowIndex}`] || "").toLowerCase();
+
+      switch (tol) {
+          case "symmetrical":
+              return {
+                  toleranceType: "symmetrical",
+                  nominal: values[`req-sym-nom-${rowIndex}`],
+                  plus: values[`req-sym-tol-${rowIndex}`],
+              };
+
+          case "bilateral":
+              return {
+                  toleranceType: "bilateral",
+                  nominal: values[`req-bilat-nom-${rowIndex}`],
+                  plus: values[`req-bilat-high-${rowIndex}`],
+                  minus: values[`req-bilat-low-${rowIndex}`],
+              };
+
+          case "unilateral upper":
+              return { toleranceType: "unilateral upper", upper: values[`req-upper-${rowIndex}`] };
+
+          case "unilateral lower":
+              return { toleranceType: "unilateral lower", lower: values[`req-lower-${rowIndex}`] };
+
+          case "basic dimension":
+              return { toleranceType: "basic dimension", nominal: values[`req-basic-${rowIndex}`] };
+
+          case "range inclusive":
+              return {
+                  toleranceType: "range inclusion",
+                  min: values[`req-range-low-${rowIndex}`],
+                  max: values[`req-range-up-${rowIndex}`],
+              };
+
+          default:
+              return { toleranceType: "none" };
+      }
+  };
+  
+  const getFeatureRawForRow = (rowIndex) =>
+      (values?.[`cell-bubble-${rowIndex}`] ||
+       values?.[`cell-char-${rowIndex}`] ||
+       "").toString();
+
+  // =========================================================================
+  // 2. SERIES EXTREMA CALCULATION (NEEDED FOR SERIES COLORING)
+  // =========================================================================
+  
+  // This replicates the useEffect that calculates seriesExtrema in your component
+  const calculateSeriesExtrema = () => {
+      const groups = {};
+      const rowIndices = rows.map((_, i) => i); // indices are 0-based for the rows array
+
+      for (const r of rowIndices) {
+          const index = r;
+          // Only consider rows set to "Variable"
+          if (resultsValue?.[index] !== "Variable") continue;
+
+          const featureRaw = getFeatureRawForRow(index);
+          const base = getSeriesBase(featureRaw);
+          if (!base) continue;
+
+          // Get the value that was put into the secondaryResults, or just the main value
+          const valStr = pickFirstActual(secondaryResults?.[index] ?? values[`cell-${index}-4`] ?? "");
+          const num = numberFromValue(valStr);
+          if (!Number.isFinite(num)) continue;
+
+          if (!groups[base]) groups[base] = [];
+          groups[base].push(num);
+      }
+
+      const ext = {};
+      for (const [base, arr] of Object.entries(groups)) {
+          if (arr.length < 2) continue;
+          let min = arr[0], max = arr[0];
+          for (let i = 1; i < arr.length; i++) {
+              if (arr[i] < min) min = arr[i];
+              if (arr[i] > max) max = arr[i];
+          }
+          if (min === max) continue;
+          ext[base] = { min, max };
+      }
+      return ext;
+  };
+  
+  const seriesExtrema = calculateSeriesExtrema();
+
+  // =========================================================================
+  // 3. CORE PDF COLORING LOGIC (MAPPING FRONT-END TO PDF RGB)
+  // =========================================================================
+  
+  const getPDFColorCodes = (rowIndex) => {
+      let fillRgb = [255, 255, 255]; // Default: White
+      let textRgb = [51, 51, 51];    // Default: Dark Gray/Black
+
+      // --- ATTRIBUTE Logic (Attribute coloring takes precedence) ---
+      if (resultsValue?.[rowIndex] === "Attribute") {
+          const raw = (secondaryResults?.[rowIndex] ?? "")
+              .toString()
+              .trim()
+              .toLowerCase();
+          const isFail = raw === "fail" || raw === "failed" || raw === "ng" || raw === "no" || raw === "not ok" || raw === "nok";
+
+          if (isFail) {
+              // F87171 (Red)
+              fillRgb = [248, 113, 113];
+              textRgb = [255, 255, 255]; // White text
+          }
+          return { fill: fillRgb, text: textRgb };
+      }
+
+      // --- VARIABLE Logic ---
+      if (resultsValue?.[rowIndex] === "Variable") {
+          const featureRaw = getFeatureRawForRow(rowIndex);
+          const base = getSeriesBase(featureRaw);
+          const ext = base ? seriesExtrema?.[base] : null;
+
+          // Get the value that was put into the secondaryResults, or just the main value
+          const valStr = pickFirstActual(secondaryResults?.[rowIndex] ?? values[`cell-${rowIndex}-4`] ?? "");
+          const measured = numberFromValue(valStr);
+          if (!Number.isFinite(measured)) return { fill: fillRgb, text: textRgb };
+
+          const req = getRequirementsForRow(rowIndex);
+          const model = acceptanceModel(req);
+          const inRange = passesAcceptance(measured, model); // true | false | null
+
+          // 1. Independent Feature Coloring (No series, or series of 1)
+          if (!ext || ext.min === ext.max || (ext.count != null && ext.count < 2)) {
+              if (inRange === false) { // OUT OF RANGE
+                  const pct = deviationPercentFromBound(measured, model);
+                  if (pct != null && pct <= 10) {
+                      // #FEF08A (Yellow: Near Miss)
+                      fillRgb = [254, 240, 138];
+                      textRgb = [0, 0, 0];
+                  } else {
+                      // #FEE2E2 (Light Red: Fail)
+                      fillRgb = [254, 226, 226];
+                      textRgb = [51, 51, 51];
+                  }
+              }
+              // If inRange is true or null, it falls through to the default white
+              return { fill: fillRgb, text: textRgb };
+          }
+
+
+          // 2. Series Feature Coloring (Min/Max highlights)
+          const { min, max } = ext;
+
+          if (isEq(measured, max)) {
+              if (inRange === false) {
+                  // #F472B6 (Dark Pink: Max Out)
+                  fillRgb = [244, 114, 182];
+                  textRgb = [255, 255, 255]; // White text
+              } else {
+                  // #5282B8 (Dark Blue: Max In)
+                  fillRgb = [82, 130, 184];
+                  textRgb = [255, 255, 255]; // White text
+              }
+          } else if (isEq(measured, min)) {
+              if (inRange === false) {
+                  // #FCE7F3 (Light Pink: Min Out)
+                  fillRgb = [252, 231, 243];
+                  textRgb = [51, 51, 51];
+              } else {
+                  // #e6f2ff (Light Blue: Min In)
+                  fillRgb = [230, 242, 255];
+                  textRgb = [51, 51, 51];
+              }
+          }
+
+          // Non-extreme series values: falls through to default white
+          return { fill: fillRgb, text: textRgb };
+      }
+      
+      // Final default for all other cases (e.g., 'Not Applicable' or blank)
+      return { fill: fillRgb, text: textRgb };
+  };
+  
+  // =========================================================================
+  // 4. PDF GENERATION LOGIC (WITH NEW COLORS APPLIED)
+  // =========================================================================
+
+  console.log('Values object:', values);
   const doc = new jsPDF("p", "mm", "a4");
   let yPos = 15;
   const margin = 10;
@@ -849,396 +1712,433 @@ const handlePdfExport = () => {
   doc.setFontSize(12);
   doc.setFont("helvetica", "normal");
   doc.text(
-    "Form 3: Characteristic Accountability, Verification and Compatibility Evaluation",
-    pageWidth / 2,
-    yPos,
-    { align: "center" }
+      "Form 3: Characteristic Accountability, Verification and Compatibility Evaluation",
+      pageWidth / 2,
+      yPos,
+      { align: "center" }
   );
   yPos += 10;
 
-  // ---------- Utility functions ----------
+  // ---------- Utility functions (drawBox, calculateBoxHeight) ----------
   const drawBox = (label, value, x, y, width, height) => {
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "normal");
-    doc.text(label, x + 2, y + 4);
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "bold");
-    const lines = doc.splitTextToSize(value || "", width - 4);
-    doc.rect(x, y, width, height);
-    doc.text(lines, x + 2, y + 8);
+      doc.setFontSize(8);
+      doc.setFont("helvetica", "normal");
+      doc.text(label, x + 2, y + 4);
+      doc.setFontSize(10);
+      doc.setFont("helvetica", "bold");
+      const lines = doc.splitTextToSize(value || "", width - 4);
+      doc.rect(x, y, width, height);
+      doc.text(lines, x + 2, y + 8);
   };
 
   const calculateBoxHeight = (value, width, minHeight) => {
-    const lines = doc.splitTextToSize(value || "", width - 4);
-    const textHeight = lines.length * 4;
-    return Math.max(minHeight, textHeight + 6);
+      const lines = doc.splitTextToSize(value || "", width - 4);
+      const textHeight = lines.length * 4;
+      return Math.max(minHeight, textHeight + 6);
   };
 
   // ---------- Top Fields ----------
   const fieldWidth = (pageWidth - margin * 2) / 4;
   const topFields = [
-    { label: "1. Part Number", value: values["top-0"] || "" },
-    { label: "2. Part Name", value: values["top-1"] || "" },
-    { label: "3. Serial Number", value: values["top-2"] || "" },
-    { label: "4. FAIR Identifier", value: values["top-3"] || "" },
+      { label: "1. Part Number", value: values["top-0"] || "" },
+      { label: "2. Part Name", value: values["top-1"] || "" },
+      { label: "3. Serial Number", value: values["top-2"] || "" },
+      { label: "4. FAIR Identifier", value: values["top-3"] || "" },
   ];
 
   const maxTopHeight = Math.max(
-    ...topFields.map((f) => calculateBoxHeight(f.value, fieldWidth, 10))
+      ...topFields.map((f) => calculateBoxHeight(f.value, fieldWidth, 10))
   );
   topFields.forEach((field, i) => {
-    drawBox(
-      field.label,
-      field.value,
-      margin + i * fieldWidth,
-      yPos,
-      fieldWidth,
-      maxTopHeight
-    );
+      drawBox(
+          field.label,
+          field.value,
+          margin + i * fieldWidth,
+          yPos,
+          fieldWidth,
+          maxTopHeight
+      );
   });
   yPos += maxTopHeight + 5;
-
+  
   // ---------- Table Drawing ----------
   const headers = [
-    "5. Char. No.",
-    "6. Reference Location",
-    "7. Characteristic Designator",
-    "8. Requirement",
-    "9. Results",
-    "10. Tooling",
-    "11. Nonconformance No.",
-    "12. Comments",
+      "5. Char. No.",
+      "6. Reference Location",
+      "7. Characteristic Designator",
+      "8. Requirement",
+      "9. Results", // Index 4
+      "10. Tooling",
+      "11. Nonconformance No.",
+      "12. Comments",
   ];
 
-const drawTable = () => {
-    if (yPos + 20 > doc.internal.pageSize.getHeight() - margin) {
-      doc.addPage();
-      yPos = margin;
-    }
-
-    doc.setFontSize(11);
-    doc.setFont("helvetica", "bold");
-    doc.text("Characteristics", margin, yPos);
-    yPos += 5;
-
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "bold");
-    const tableWidth = pageWidth - margin * 2;
-    const colWidths = [
-      tableWidth * 0.07, // Char. No.
-      tableWidth * 0.15, // Ref Location
-      tableWidth * 0.12, // Characteristic Designator
-      tableWidth * 0.22, // Requirement
-      tableWidth * 0.15, // Results
-      tableWidth * 0.10, // Tooling
-      tableWidth * 0.09, // Nonconformance
-      tableWidth * 0.10, // Comments
-    ];
-
-    const headerHeight = 12;
-    let x = margin;
-    headers.forEach((header, i) => {
-      doc.rect(x, yPos, colWidths[i], headerHeight);
-      const headerLines = doc.splitTextToSize(header, colWidths[i] - 2);
-      const headerYOffset = (headerHeight - headerLines.length * 3.5) / 2;
-      doc.text(headerLines, x + 1, yPos + 4 + headerYOffset);
-      x += colWidths[i];
-    });
-    yPos += headerHeight;
-
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "normal");
-
-    rows.forEach((_, index) => {
-      let results = resultsValue[index] || "";
-      if (secondaryResults[index]) {
-        results += ` - ${secondaryResults[index]}`;
-      }
-      
-      const units = values[`req-units-${index}`] || "";
-      let requirementText = [
-        `Desc: ${values[`req-desc-${index}`] || ""}`,
-      ].filter(line => !line.endsWith(": ")).join("\n");
-      
-      const tolType = values[`req-tol-${index}`];
-      if (tolType) {
-        requirementText += `\nTol: ${tolType}`;
+  const drawTable = () => {
+      if (yPos + 20 > doc.internal.pageSize.getHeight() - margin) {
+          doc.addPage();
+          yPos = margin;
       }
 
-      if (tolType === "Symmetrical") {
-        const nominal = values[`req-sym-nom-${index}`] || "";
-        const tol = values[`req-sym-tol-${index}`] || "";
-        requirementText += `\nNominal: ${nominal}`;
-        requirementText += `\nHigh/Low Tol: ${tol}`;
-      } else if (tolType === "Bilateral") {
-        const nominal = values[`req-bilat-nom-${index}`] || "";
-        const highTol = values[`req-bilat-high-${index}`] || "";
-        const lowTol = values[`req-bilat-low-${index}`] || "";
-        requirementText += `\nNominal: ${nominal}`;
-        requirementText += `\nHigh Tol: ${highTol}`;
-        requirementText += `\nLow Tol: ${lowTol}`;
-      } else if (tolType === "Unilateral Upper") {
-        const upper = values[`req-upper-${index}`] || "";
-        requirementText += `\nUpper Specification: ${upper}`;
-      } else if (tolType === "Unilateral Lower") {
-        const lower = values[`req-lower-${index}`] || "";
-        requirementText += `\nLower Specification: ${lower}`;
-      } else if (tolType === "Basic Dimension") {
-        const basic = values[`req-basic-${index}`] || "";
-        requirementText += `\nBasic Value: ${basic}`;
-      } else if (tolType === "Range Inclusive") {
-        const rangeUp = values[`req-range-up-${index}`] || "";
-        const rangeLow = values[`req-range-low-${index}`] || "";
-        requirementText += `\nUpper Specification: ${rangeUp}`;
-        requirementText += `\nLower Specification: ${rangeLow}`;
-      }
+      doc.setFontSize(11);
+      doc.setFont("helvetica", "bold");
+      doc.text("Characteristics", margin, yPos);
+      yPos += 5;
 
-      // **FIXED:** Add units after all tolerance text and before the GD&T text/snapshot
-      if (units) {
-          requirementText += `\nUnits: ${units}`;
-      }
-      
-      const gdt = values[`req-gdt-${index}`];
-      let gdtText = "";
-      if (typeof gdt === "string" && !gdt.startsWith("data:image/")) {
-        gdtText = gdt;
-      } else if (gdt?.text) {
-        gdtText = gdt.text;
-      }
-      if (gdtText) {
-        requirementText += `\nGD&T: ${gdtText}`;
-      }
-      
-      let hasImage = false;
-      let gdtSnapshot = null;
-      let gdtImageHeight = 20;
+      doc.setFontSize(8);
+      doc.setFont("helvetica", "bold");
+      const tableWidth = pageWidth - margin * 2;
+      const colWidths = [
+          tableWidth * 0.07, // Char. No.
+          tableWidth * 0.15, // Ref Location
+          tableWidth * 0.12, // Characteristic Designator
+          tableWidth * 0.22, // Requirement
+          tableWidth * 0.15, // Results (Index 4)
+          tableWidth * 0.10, // Tooling
+          tableWidth * 0.09, // Nonconformance
+          tableWidth * 0.10, // Comments
+      ];
 
-      if (gdt?.snapshot) {
-        hasImage = true;
-        gdtSnapshot = gdt.snapshot;
-      }
-
-      const designator = extraField[`${index}-2`] || "";
-
-        const charNo1 = values[`cell-char-${index}`] || "";
-        const charNo2 = values[`cell-bubble-${index}`] || ""; // <-- This is the correct key
-        const charNoCombined = charNo2 ? `${charNo1}#${charNo2}` : charNo1;
-
-const textLines = [
-  doc.splitTextToSize(charNoCombined, colWidths[0] - 2), // Now uses the combined string
-  doc.splitTextToSize(values[`cell-${index}-1`] || "", colWidths[1] - 2),
-  doc.splitTextToSize(designator, colWidths[2] - 2),
-  doc.splitTextToSize(requirementText, colWidths[3] - 2),
-  doc.splitTextToSize(results, colWidths[4] - 2),
-  doc.splitTextToSize(values[`cell-${index}-5`] || "", colWidths[5] - 2),
-  doc.splitTextToSize(values[`cell-${index}-6`] || "", colWidths[6] - 2),
-  doc.splitTextToSize(values[`cell-${index}-7`] || "", colWidths[7] - 2),
-];
-      
-      const cellHeights = textLines.map((lines) => lines.length * 4.5);
-      
-      let requirementCellHeight = cellHeights[3];
-      if (hasImage) {
-        let tempImg = new Image();
-        tempImg.src = gdtSnapshot;
-        const aspectRatio = tempImg.height / tempImg.width;
-        let imgWidth = colWidths[3] - 4;
-        gdtImageHeight = imgWidth * aspectRatio;
-        requirementCellHeight += gdtImageHeight + 5;
-      }
-      
-      let rowHeight = Math.max(...cellHeights.slice(0, 3), ...cellHeights.slice(4), requirementCellHeight, 20);
-      
-      if (yPos + rowHeight > doc.internal.pageSize.getHeight() - margin) {
-        doc.addPage();
-        yPos = margin;
-
-        // re-draw headers
-        doc.setFontSize(8);
-        doc.setFont("helvetica", "bold");
-        let currentX = margin;
-        headers.forEach((header, i) => {
-          doc.rect(currentX, yPos, colWidths[i], headerHeight);
+      const headerHeight = 12;
+      let x = margin;
+      headers.forEach((header, i) => {
+          doc.rect(x, yPos, colWidths[i], headerHeight);
           const headerLines = doc.splitTextToSize(header, colWidths[i] - 2);
           const headerYOffset = (headerHeight - headerLines.length * 3.5) / 2;
-          doc.text(headerLines, currentX + 1, yPos + 4 + headerYOffset);
-          currentX += colWidths[i];
-        });
-        yPos += headerHeight;
-        doc.setFont("helvetica", "normal");
-      }
+          doc.text(headerLines, x + 1, yPos + 4 + headerYOffset);
+          x += colWidths[i];
+      });
+      yPos += headerHeight;
 
-      // Draw row
-      let currentX = margin;
-      textLines.forEach((lines, i) => {
-        doc.rect(currentX, yPos, colWidths[i], rowHeight);
-        
-        const textHeight = lines.length * 4.5;
-        const verticalOffset = (rowHeight - textHeight) / 2;
-        
-        if (i === 3) {
-           doc.text(lines, currentX + 1, yPos + 4);
-        } else {
-           doc.text(lines, currentX + 1, yPos + verticalOffset + 4);
-        }
+      doc.setFontSize(8);
+      doc.setFont("helvetica", "normal");
 
-        currentX += colWidths[i];
+      // Iterate through rows using the index for data access
+      rows.forEach((_, index) => {
+          // ... (Requirement text calculation remains the same)
+          let requirementText = `${values[`req-desc-${index}`] || ""}`;
+          
+          const tolType = values[`req-tol-${index}`];
+          
+          if (tolType === "Symmetrical") {
+              const nominal = values[`req-sym-nom-${index}`] || "";
+              const tol = values[`req-sym-tol-${index}`] || "";
+              if (nominal && tol) {
+                  requirementText += `\n${nominal} +/- ${tol}`;
+              }
+          } else if (tolType === "Bilateral") {
+              const nominal = values[`req-bilat-nom-${index}`] || "";
+              const highTol = values[`req-bilat-high-${index}`] || "";
+              const lowTol = values[`req-bilat-low-${index}`] || "";
+              const highTolFormatted = parseFloat(highTol) >= 0 ? `+${highTol}` : highTol;
+              const lowTolFormatted = parseFloat(lowTol) <= 0 ? lowTol : `-${lowTol}`;
+              if (nominal) {
+                  requirementText += `\n${nominal}`;
+              }
+              requirementText += `,${highTolFormatted},${lowTolFormatted}`;
+          } else if (tolType === "Unilateral Upper") {
+              const upper = values[`req-upper-${index}`] || "";
+              requirementText += `\n <= ${upper}`;
+          } else if (tolType === "Unilateral Lower") {
+              const lower = values[`req-lower-${index}`] || "";
+              requirementText += `\n >= ${lower}`;
+          } else if (tolType === "Basic Dimension") {
+              const basic = values[`req-basic-${index}`] || "";
+              requirementText += `\n${basic}`;
+          } else if (tolType === "Range Inclusive") {
+              const rangeUp = values[`req-range-up-${index}`] || "";
+              const rangeLow = values[`req-range-low-${index}`] || "";
+              requirementText += `\n${rangeLow}-${rangeUp}`;
+          }
+
+          if (values[`req-units-${index}`]) {
+              requirementText += `\nUnits: ${values[`req-units-${index}`]}`;
+          }
+          
+          const gdt = values[`req-gdt-${index}`];
+          let gdtText = "";
+          if (typeof gdt === "string" && !gdt.startsWith("data:image/")) {
+              gdtText = gdt;
+          } else if (gdt?.text) {
+              gdtText = gdt.text;
+          }
+          if (gdtText) {
+              requirementText += `\nGD&T: ${gdtText}`;
+          }
+
+          let hasImage = false;
+          let gdtSnapshot = null;
+
+          if (gdt?.snapshot) {
+              hasImage = true;
+              gdtSnapshot = gdt.snapshot;
+          }
+          // ... (End of requirement text calculation)
+
+          // Result values (Field 9)
+          let resultText = secondaryResults[index] || values[`cell-${index}-4`] || "";
+          let resultCellX = margin + colWidths[0] + colWidths[1] + colWidths[2] + colWidths[3];
+          
+          // Collect all cell texts to determine the max height
+          const textLines = [
+              doc.splitTextToSize(values[`cell-bubble-${index}`] || "", colWidths[0] - 2), // Char No
+              doc.splitTextToSize(values[`cell-${index}-1`] || "", colWidths[1] - 2),   // Ref Location
+              doc.splitTextToSize(extraField[`${index}-2`] || "", colWidths[2] - 2),   // Designator
+              doc.splitTextToSize(requirementText, colWidths[3] - 2),                    // Requirement
+              doc.splitTextToSize(resultText, colWidths[4] - 2),                         // Results (Index 4)
+              doc.splitTextToSize(values[`cell-${index}-5`] || "", colWidths[5] - 2),   // Tooling
+              doc.splitTextToSize(values[`cell-${index}-6`] || "", colWidths[6] - 2),   // Nonconformance
+              doc.splitTextToSize(values[`cell-${index}-7`] || "", colWidths[7] - 2),   // Comments
+          ];
+          
+          const cellHeights = textLines.map((lines) => lines.length * 4.5);
+          
+          let requirementCellHeight = cellHeights[3];
+          let gdtImageHeight = 0;
+          if (hasImage) {
+              // Estimate image height, assuming a max width of colWidths[3]
+              // This is an approximation since jsPDF doesn't calculate aspect ratio on its own without loading the image
+              gdtImageHeight = 20; // safe default
+              requirementCellHeight += gdtImageHeight + 2;
+          }
+
+          const rowHeight = Math.max(10, ...cellHeights, requirementCellHeight);
+
+          // Add new page if not enough space
+          if (yPos + rowHeight > doc.internal.pageSize.getHeight() - margin) {
+              doc.addPage();
+              yPos = margin;
+              // Redraw headers on new page
+              doc.setFontSize(8);
+              doc.setFont("helvetica", "bold");
+              let xHeader = margin;
+              headers.forEach((header, i) => {
+                  doc.rect(xHeader, yPos, colWidths[i], headerHeight);
+                  const headerLines = doc.splitTextToSize(header, colWidths[i] - 2);
+                  const headerYOffset = (headerHeight - headerLines.length * 3.5) / 2;
+                  doc.text(headerLines, xHeader + 1, yPos + 4 + headerYOffset);
+                  xHeader += colWidths[i];
+              });
+              yPos += headerHeight;
+          }
+
+
+          let xCurrent = margin;
+          textLines.forEach((lines, i) => {
+              const cellWidth = colWidths[i];
+              const cellY = yPos;
+              const textYPos = cellY + 4;
+              const textHeightInCell = lines.length * 4.5;
+              
+              // --- Apply Coloring to Results Column (Index 4) ---
+// Corrected Section in rows.forEach
+if (i === 4) {
+  const { fill: fillRgb, text: textRgb } = getPDFColorCodes(index);
+  
+  // 1. Set fill color and draw the filled rectangle ('F')
+  doc.setFillColor(fillRgb[0], fillRgb[1], fillRgb[2]);
+  doc.rect(xCurrent, cellY, cellWidth, rowHeight, 'F'); 
+
+  // 2. REDRAW THE BORDER (DIVIDER LINES)
+  // Set draw color to black (or your preferred border color) and draw the stroke ('S')
+  doc.setDrawColor(0, 0, 0); // Black borders
+  doc.rect(xCurrent, cellY, cellWidth, rowHeight, 'S'); 
+  
+  // 3. Set text color
+  doc.setTextColor(textRgb[0], textRgb[1], textRgb[2]);
+
+} else {
+  // All other columns only draw the border
+  doc.rect(xCurrent, cellY, cellWidth, rowHeight);
+  doc.setTextColor(51, 51, 51); // Default text color
+}
+              
+              doc.setFontSize(8);
+              doc.setFont("helvetica", "normal");
+              
+              doc.text(lines, xCurrent + 2, textYPos);
+
+              // Handle GD&T Image inside Requirement column (index 3)
+              if (i === 3 && hasImage) {
+                  try {
+                      let tempImg = new Image();
+                      tempImg.src = gdtSnapshot;
+                      const aspectRatio = tempImg.height / tempImg.width;
+                      let imgWidth = cellWidth - 4;
+                      let imgHeight = imgWidth * aspectRatio;
+                      
+                      // Limit image height to prevent overflow, but use the full rowHeight
+                      if (imgHeight > rowHeight - textHeightInCell - 6) {
+                          imgHeight = rowHeight - textHeightInCell - 6;
+                          imgWidth = imgHeight / aspectRatio;
+                      }
+
+                      doc.addImage(
+                          gdtSnapshot,
+                          "PNG",
+                          xCurrent + 2,
+                          textYPos + textHeightInCell,
+                          imgWidth,
+                          imgHeight
+                      );
+                  } catch (e) {
+                      doc.text("Image load error", xCurrent + 2, textYPos + textHeightInCell + 10);
+                  }
+              }
+
+              xCurrent += cellWidth;
+          });
+
+          yPos += rowHeight;
       });
 
-      if (hasImage) {
-        const requirementCellX = margin + colWidths[0] + colWidths[1] + colWidths[2];
-        const textHeightInCell = textLines[3].length * 4.5;
-        const textYPos = yPos;
-        
-        try {
-          let tempImg = new Image();
-          tempImg.src = gdtSnapshot;
-          const aspectRatio = tempImg.height / tempImg.width;
-          let imgWidth = colWidths[3] - 4;
-          let imgHeight = imgWidth * aspectRatio;
-
-          doc.addImage(
-            gdtSnapshot,
-            "PNG",
-            requirementCellX + 2,
-            textYPos + textHeightInCell + 4,
-            imgWidth,
-            imgHeight
-          );
-        } catch (e) {
-          doc.text("Image load error", requirementCellX + 2, textYPos + textHeightInCell + 10);
-        }
-      }
-
-      yPos += rowHeight;
-    });
-
-    yPos += 5;
+      yPos += 5;
   };
   drawTable();
 
   // ---------- Save ----------
   doc.save("Form3_FAIR.pdf");
 };
-  
 
-  const generateExcel = () => {
-        const form1Data = [
-          ["Form 1"],
-          ["Field", "Value"],
-          ["Part Number", values["top-0"] || ""],
-          ["Part Name", values["top-1"] || ""],
-          ["Serial Number", values["top-2"] || ""],
-          ["FAIR ID", values["top-3"] || ""],
-        ];
-    
-        const form3HeaderRow1 = [
-          "Char. No.",
-          "Reference Location",
-          "Characteristic Designator",
-          "Requirement",
-          "",
-          "",
-          "",
-          "Bonus Tolerance",
-          "Results",
-          "Designed / Qualified Tooling",
-          "Nonconformance Number",
-          "Comments",
-        ];
-    
-        const form3HeaderRow2 = [
-          "",
-          "",
-          "",
-          "Description / Note text",
-          "Specification",
-          "GD&T Callout",
-          "Unit of measurement",
-          "",
-          "",
-          "",
-          "",
-          "",
-        ];
-    
-        const form3Data = [
-          ["Form 3 - Characteristic Accountability, Verification and Compatibility Evaluation"],
-          form3HeaderRow1,
-          form3HeaderRow2,
-          ...rows.map((_, index) => {
-            let results = resultsValue[index] || "";
-            if (resultsValue[index] === "Attribute" || resultsValue[index] === "Variable") {
-              results = secondaryResults[index] || "";
-            }
-    
-            // Correctly retrieve the dropdown values based on the console output
-            const characteristicDesignator = values[`cell-desig-${index}`] || ""; // Assuming this key for designator
-            const specification = values[`req-tol-${index}`] || ""; 
-            const unit = values[`req-units-${index}`] || "";
-    
-            // Specification handling and GD&T
-            if (specification === "Tolerance") {
-              const plusTolerance = values[`req-plus-tol-${index}`] || "";
-              const minusTolerance = values[`req-minus-tol-${index}`] || "";
-              results = `+${plusTolerance} / -${minusTolerance}`;
-            } else if (specification === "Units") {
-              results = values[`req-units-${index}`] || "";
-            }
-            
-            let gdtText = "";
-            const gdtValue = values[`req-gdt-${index}`];
-            if (typeof gdtValue === "object" && gdtValue.text) {
+const generateExcel = () => {
+  const form1Data = [
+      ["Form 1"],
+      ["Field", "Value"],
+      ["Part Number", values["top-0"] || ""],
+      ["Part Name", values["top-1"] || ""],
+      ["Serial Number", values["top-2"] || ""],
+      ["FAIR ID", values["top-3"] || ""],
+  ];
+
+  const form3HeaderRow1 = [
+      "Char. No.",
+      "Reference Location",
+      "Characteristic Designator",
+      "Requirement",
+      "",
+      "",
+      "",
+      "Bonus Tolerance",
+      "Results",
+      "Designed / Qualified Tooling",
+      "Nonconformance Number",
+      "Comments",
+  ];
+
+  const form3HeaderRow2 = [
+      "",
+      "",
+      "",
+      "Description / Note text",
+      "Specification",
+      "GD&T Callout",
+      "Unit of measurement",
+      "",
+      "",
+      "",
+      "",
+      "",
+  ];
+
+  const form3Data = [
+      ["Form 3 - Characteristic Accountability, Verification and Compatibility Evaluation"],
+      form3HeaderRow1,
+      form3HeaderRow2,
+      ...rows.map((_, index) => {
+          let results = secondaryResults[index] || resultsValue[index] || "";
+
+          const characteristicDesignator = extraField[`${index}-2`] || "";
+          const tolType = values[`req-tol-${index}`] || "";
+          let specificationText = "";
+          let gdtText = "";
+
+          if (tolType === "Symmetrical") {
+              const nominal = values[`req-sym-nom-${index}`] || "";
+              const tol = values[`req-sym-tol-${index}`] || "";
+              if (nominal && tol) {
+                  specificationText = `${nominal} +/- ${tol}`;
+              }
+          } else if (tolType === "Bilateral") {
+              const nominal = values[`req-bilat-nom-${index}`] || "";
+              const highTol = values[`req-bilat-high-${index}`] || "";
+              const lowTol = values[`req-bilat-low-${index}`] || "";
+
+              // Fix: Declare variables with a wider scope
+              let highTolFormatted = highTol;
+              let lowTolFormatted = lowTol;
+
+              if (nominal) {
+                  highTolFormatted = parseFloat(highTol) >= 0 ? `+${highTol}` : highTol;
+                  lowTolFormatted = parseFloat(lowTol) <= 0 ? lowTol : `-${lowTol}`;
+                  specificationText = `${nominal}\n,${highTolFormatted},${lowTolFormatted}`;
+              } else {
+                  specificationText = `,${highTolFormatted},${lowTolFormatted}`;
+              }
+          } else if (tolType === "Unilateral Upper") {
+              const upper = values[`req-upper-${index}`] || "";
+              specificationText = `\u2264 ${upper}`; // Unicode for <=
+          } else if (tolType === "Unilateral Lower") {
+              const lower = values[`req-lower-${index}`] || "";
+              specificationText = `\u2265 ${lower}`; // Unicode for >=
+          } else if (tolType === "Basic Dimension") {
+              const basic = values[`req-basic-${index}`] || "";
+              specificationText = basic;
+          } else if (tolType === "Range Inclusive") {
+              const rangeUp = values[`req-range-up-${index}`] || "";
+              const rangeLow = values[`req-range-low-${index}`] || "";
+              specificationText = `${rangeLow}-${rangeUp}`;
+          }
+
+          const gdtValue = values[`req-gdt-${index}`];
+          if (typeof gdtValue === "object" && gdtValue.text) {
               gdtText = gdtValue.text;
-            } else if (typeof gdtValue === "string") {
+          } else if (typeof gdtValue === "string") {
               gdtText = gdtValue;
-            }
-    
-            const bonusTolerance = values[`req-bonus-${index}`] || "";
-            const charNo1 = values[`cell-char-${index}`] || "";
-            const charNo2 = values[`cell-bubble-${index}`] || "";
-            const combinedCharNo = charNo2 ? `${charNo1}#${charNo2}` : charNo1;
-    
-            return [
+          }
+
+          const unit = values[`req-units-${index}`] || "";
+          const bonusTolerance = values[`req-bonus-${index}`] || "";
+          const combinedCharNo = values[`cell-bubble-${index}`] || "";
+
+          return [
               combinedCharNo,
-              values[`cell-${index}-1`] || "", 
-              characteristicDesignator, 
-              values[`req-desc-${index}`] || "", 
-              specification, 
-              gdtText, 
-              unit, 
-              bonusTolerance, 
-              results, 
-              values[`cell-${index}-5`] || "", 
-              values[`cell-${index}-6`] || "", 
+              values[`cell-${index}-1`] || "",
+              characteristicDesignator,
+              values[`req-desc-${index}`] || "",
+              specificationText,
+              gdtText,
+              unit,
+              bonusTolerance,
+              results,
+              values[`cell-${index}-5`] || "",
+              values[`cell-${index}-6`] || "",
               values[`cell-${index}-7`] || ""
-            ];
-          })
-        ];
-    
-        const wb = XLSX.utils.book_new();
-        const form1Sheet = XLSX.utils.aoa_to_sheet(form1Data);
-        const form3Sheet = XLSX.utils.aoa_to_sheet(form3Data);
-    
-        if (!form3Sheet["!merges"]) form3Sheet["!merges"] = [];
-        form3Sheet["!merges"].push({ s: { r: 0, c: 0 }, e: { r: 0, c: 11 } });
-    
-        form3Sheet["!merges"].push({ s: { r: 1, c: 0 }, e: { r: 2, c: 0 } });
-        form3Sheet["!merges"].push({ s: { r: 1, c: 1 }, e: { r: 2, c: 1 } });
-        form3Sheet["!merges"].push({ s: { r: 1, c: 2 }, e: { r: 2, c: 2 } });
-        form3Sheet["!merges"].push({ s: { r: 1, c: 3 }, e: { r: 1, c: 6 } });
-        form3Sheet["!merges"].push({ s: { r: 1, c: 7 }, e: { r: 2, c: 7 } });
-        form3Sheet["!merges"].push({ s: { r: 1, c: 8 }, e: { r: 2, c: 8 } });
-        form3Sheet["!merges"].push({ s: { r: 1, c: 9 }, e: { r: 2, c: 9 } });
-        form3Sheet["!merges"].push({ s: { r: 1, c: 10 }, e: { r: 2, c: 10 } });
-        form3Sheet["!merges"].push({ s: { r: 1, c: 11 }, e: { r: 2, c: 11 } });
-    
-        XLSX.utils.book_append_sheet(wb, form1Sheet, "Form 1");
-        XLSX.utils.book_append_sheet(wb, form3Sheet, "Form 3");
-    
-        const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
-        saveAs(new Blob([wbout], { type: "application/octet-stream" }), "Form3_FAIR.xlsx");
-    };
+          ];
+      })
+  ];
+
+  const wb = XLSX.utils.book_new();
+  const form1Sheet = XLSX.utils.aoa_to_sheet(form1Data);
+  const form3Sheet = XLSX.utils.aoa_to_sheet(form3Data);
+
+  if (!form3Sheet["!merges"]) form3Sheet["!merges"] = [];
+  form3Sheet["!merges"].push({ s: { r: 0, c: 0 }, e: { r: 0, c: 11 } });
+
+  form3Sheet["!merges"].push({ s: { r: 1, c: 0 }, e: { r: 2, c: 0 } });
+  form3Sheet["!merges"].push({ s: { r: 1, c: 1 }, e: { r: 2, c: 1 } });
+  form3Sheet["!merges"].push({ s: { r: 1, c: 2 }, e: { r: 2, c: 2 } });
+  form3Sheet["!merges"].push({ s: { r: 1, c: 3 }, e: { r: 1, c: 6 } });
+  form3Sheet["!merges"].push({ s: { r: 1, c: 7 }, e: { r: 2, c: 7 } });
+  form3Sheet["!merges"].push({ s: { r: 1, c: 8 }, e: { r: 2, c: 8 } });
+  form3Sheet["!merges"].push({ s: { r: 1, c: 9 }, e: { r: 2, c: 9 } });
+  form3Sheet["!merges"].push({ s: { r: 1, c: 10 }, e: { r: 2, c: 10 } });
+  form3Sheet["!merges"].push({ s: { r: 1, c: 11 }, e: { r: 2, c: 11 } });
+
+  XLSX.utils.book_append_sheet(wb, form1Sheet, "Form 1");
+  XLSX.utils.book_append_sheet(wb, form3Sheet, "Form 3");
+
+  const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  saveAs(new Blob([wbout], { type: "application/octet-stream" }), "Form3_FAIR.xlsx");
+};
     
 
   return (
@@ -1246,32 +2146,85 @@ const textLines = [
       <Typography variant="h6" gutterBottom>
         Form 3: Characteristic Accountability, Verification and Compatibility Evaluation
       </Typography>
+      
       <Box mb={3}>
-  <Typography variant="h6" gutterBottom>
+  <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
     Upload IPS
   </Typography>
+  <Box sx={{
+display: "flex",
+alignItems: "center",
+gap: 1.5,
+flexWrap: "wrap",
+}}></Box>
   <Button
     variant="outlined"
     component="label"
     disabled={ipsLoading}
-    sx={{ mb: 2 }}
+    
   >
     {ipsLoading ? "Processing..." : "Upload IPS"}
     <input type="file" hidden onChange={handleIpsUpload} accept=".pdf,.jpg,.jpeg,.png,.xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
   </Button>
+  {/* Filename sits directly below (or beside on wide screens) the IPS button */}
+{ipsFile && (
+<Typography
+variant="body2"
+sx={{ color: "primary.main", textDecoration: "underline", cursor: "pointer" }}
+onClick={() => window.open(URL.createObjectURL(ipsFile), "_blank")}
+>
+{ipsFile.name}
+</Typography>
+)}
+</Box>
+{/* ---- Upload CMM (ADD) ---- */}
+<Box mb={3}>
+  <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+    Upload CMM Report
+  </Typography>
+  <Box sx={{
+display: "flex",
+alignItems: "center",
+gap: 1.5,
+flexWrap: "wrap",
+}}></Box>
+  <Button
+    variant="outlined"
+    component="label"
+    disabled={cmmLoading}
+    
+  >
+    {cmmLoading ? "Processing..." : "Upload CMM"}
+    <input
+      type="file"
+      hidden
+      onChange={handleCmmUpload}
+      accept=".xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    />
+  </Button>
+
+  {cmmFile && (
+    <Box mt={1}>
+      <Typography
+        variant="body2"
+        sx={{ color: "primary.main", textDecoration: "underline", cursor: "pointer" }}
+        onClick={() => window.open(URL.createObjectURL(cmmFile), "_blank")}
+      >
+        {cmmFile.name}
+      </Typography>
+    </Box>
+  )}
 </Box>
 
-{ipsFile && (
-  <Box mt={2}>
-    <Typography
-      variant="body2"
-      sx={{ color: "blue", textDecoration: "underline", cursor: "pointer" }}
-      onClick={() => window.open(URL.createObjectURL(ipsFile), "_blank")}
-    >
-      {ipsFile.name}
-    </Typography>
-  </Box>
-)}
+<Dialog open={cmmLoading}>
+  <DialogContent sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+    <CircularProgress />
+    <Typography>Parsing CMM report...</Typography>
+  </DialogContent>
+</Dialog>
+
+
+
 <Dialog open={ipsLoading}>
   <DialogContent sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
     <CircularProgress /> 
@@ -1400,404 +2353,389 @@ const textLines = [
 </TableHead>
 
 
-          <TableBody>
-            {rows.map((row, rowIndex) => (
-              <TableRow key={row.id}>
-                {Array(8).fill().map((_, colIndex) => {
-                  const renderCell = () => {
-                    if (colIndex === 0) { 
-                        return (
-                           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                             <SmartTextField
-                                label="Operation No."
-                                name={`cell-char-${rowIndex}`}
-                                formData={values[`cell-char-${rowIndex}`] || ''} 
-                                setField={handleCellChange}
-                             />
-                             <SmartTextField
-                                 label="Baloon No"
-                                 name={`cell-bubble-${rowIndex}`}
-                                 formData={values[`cell-bubble-${rowIndex}`] || ''}
-                                 setField={handleCellChange}
-                             />
-                           </Box>
-                        );
-                    }
-                    if (colIndex === 2) {
-                      return (
-                        <FormControl fullWidth size="small">
-                          <Select
-                            value={extraField[`${rowIndex}-2`] || ''}
-                            onChange={(e) => setExtraField(prev => ({
-                              ...prev,
-                              [`${rowIndex}-2`]: e.target.value
-                            }))}
-                            sx={{
-                              color: 'black',
-                              '.MuiOutlinedInput-notchedOutline': { borderColor: 'lightgray' },
-                              '.MuiSvgIcon-root': { color: 'black' }
-                            }}
-                          >
-                            {['Minor', 'Note', 'Significant', 'Critical'].map(opt => (
-                              <MenuItem key={opt} value={opt}>{opt}</MenuItem>
-                            ))}
-                          </Select>
-                        </FormControl>
-                      );
-                    }
-                    if (colIndex === 3) {
-                      return (
-                        <Box
-                          sx={{
-                            display: "grid",
-                            gridTemplateColumns: "1fr 2.5fr 0.8fr", // ✅ wider Specification, smaller Units
-                            border: "1px solid #ddd",
-                            "& > div": {
-                              borderRight: "1px solid #ddd",
-                              padding: 1,
-                            },
-                            "& > div:last-child": { borderRight: "none" },
-                          }}
-                        >
-                          {/* Description */}
-                          <Box>
-                            <Typography
-                              variant="caption"
-                              sx={{ fontWeight: "bold", display: "block", mb: 0.5, textAlign: "center",width: "100px",
-                                minWidth: "100px", }}
-                            >
-                              Description
-                            </Typography>
-                            <SmartTextField
-                              label=""
-                              name={`req-desc-${rowIndex}`}
-                              formData={values[`req-desc-${rowIndex}`] || ""}
-                              setField={handleCellChange}
-                              multiline
-                              rows={3}
-                            />
-                          </Box>
-                    
-                          {/* Specification */}
-                          <Box>
-                            <Typography
-                              variant="caption"
-                              sx={{ fontWeight: "bold", display: "block", mb: 0.5, textAlign: "center" }}
-                            >
-                              Specification
-                            </Typography>
-                    
-                            <FormControl size="small" fullWidth sx={{ mb: 1 }}>
-                              <Select
-                                value={values[`req-tol-${rowIndex}`] || ""}
-                                onChange={(e) => handleCellChange(`req-tol-${rowIndex}`, e.target.value)}
-                                displayEmpty
-                              >
-                                <MenuItem value="">Tolerance Type</MenuItem>
-                                <MenuItem value="Symmetrical">Symmetrical</MenuItem>
-                                <MenuItem value="Bilateral">Bilateral</MenuItem>
-                                <MenuItem value="Unilateral Upper">Unilateral Upper</MenuItem>
-                                <MenuItem value="Unilateral Lower">Unilateral Lower</MenuItem>
-                                <MenuItem value="Basic Dimension">Basic Dimension</MenuItem>
-                                <MenuItem value="Range Inclusive">Range Inclusive</MenuItem>
-                              </Select>
-                            </FormControl>
-                    
-                            {/* Conditional fields */}
-                            {values[`req-tol-${rowIndex}`] === "Symmetrical" && (
-                              <Box sx={{ display: "flex", gap: 1 }}>
-                                <SmartTextField
-                                  label="Nominal"
-                                  name={`req-sym-nom-${rowIndex}`}
-                                  formData={values[`req-sym-nom-${rowIndex}`] || ""}
-                                  setField={handleCellChange}
-                                />
-                                <SmartTextField
-                                  label="High/Low Tol"
-                                  name={`req-sym-tol-${rowIndex}`}
-                                  formData={values[`req-sym-tol-${rowIndex}`] || ""}
-                                  setField={handleCellChange}
-                                />
-                              </Box>
-                            )}
-                    
-                            {values[`req-tol-${rowIndex}`] === "Bilateral" && (
-                              <Box sx={{ display: "flex", gap: 1 }}>
-                                <SmartTextField
-                                  label="Nominal"
-                                  name={`req-bilat-nom-${rowIndex}`}
-                                  formData={values[`req-bilat-nom-${rowIndex}`] || ""}
-                                  setField={handleCellChange}
-                                />
-                                <SmartTextField
-                                  label="High Tol"
-                                  name={`req-bilat-high-${rowIndex}`}
-                                  formData={values[`req-bilat-high-${rowIndex}`] || ""}
-                                  setField={handleCellChange}
-                                />
-                                <SmartTextField
-                                  label="Low Tol"
-                                  name={`req-bilat-low-${rowIndex}`}
-                                  formData={values[`req-bilat-low-${rowIndex}`] || ""}
-                                  setField={handleCellChange}
-                                />
-                              </Box>
-                            )}
-                    
-                            {values[`req-tol-${rowIndex}`] === "Unilateral Upper" && (
-                              <SmartTextField
-                                label="Upper Specification"
-                                name={`req-upper-${rowIndex}`}
-                                formData={values[`req-upper-${rowIndex}`] || ""}
-                                setField={handleCellChange}
-                              />
-                            )}
-                    
-                            {values[`req-tol-${rowIndex}`] === "Unilateral Lower" && (
-                              <SmartTextField
-                                label="Lower Specification"
-                                name={`req-lower-${rowIndex}`}
-                                formData={values[`req-lower-${rowIndex}`] || ""}
-                                setField={handleCellChange}
-                              />
-                            )}
-                    
-                            {values[`req-tol-${rowIndex}`] === "Basic Dimension" && (
-                              <SmartTextField
-                                label="Basic Value"
-                                name={`req-basic-${rowIndex}`}
-                                formData={values[`req-basic-${rowIndex}`] || ""}
-                                setField={handleCellChange}
-                              />
-                            )}
-                    
-                            {values[`req-tol-${rowIndex}`] === "Range Inclusive" && (
-                              <Box sx={{ display: "flex", gap: 1 }}>
-                                <SmartTextField
-                                  label="Upper Specification"
-                                  name={`req-range-up-${rowIndex}`}
-                                  formData={values[`req-range-up-${rowIndex}`] || ""}
-                                  setField={handleCellChange}
-                                />
-                                <SmartTextField
-                                  label="Lower Specification"
-                                  name={`req-range-low-${rowIndex}`}
-                                  formData={values[`req-range-low-${rowIndex}`] || ""}
-                                  setField={handleCellChange}
-                                />
-                              </Box>
-                            )}
-                    
-                            {/* GD&T Callout always visible */}
-                            <SmartTextField
-                              label="GD&T Callout"
-                              
-                              name={`req-gdt-${rowIndex}`}
-                              formData={values[`req-gdt-${rowIndex}`] || ""}
-                              setField={handleCellChange}
-                              allowSnapshot // ✅ extra flag
-                              sx={{ mt: 1 }}
-                            />
-                          </Box>
-                    
-                          {/* Units */}
-                          <Box>
-                            <Typography
-                              variant="caption"
-                              sx={{ fontWeight: "bold", display: "block", mb: 0.5, textAlign: "center" }}
-                            >
-                              Units
-                            </Typography>
-                            <FormControl size="small" fullWidth>
-                              <Select
-                                value={values[`req-units-${rowIndex}`] || ""}
-                                onChange={(e) => handleCellChange(`req-units-${rowIndex}`, e.target.value)}
-                                displayEmpty
-                              >
-                                <MenuItem value="">Units</MenuItem>
-                                <MenuItem value="mm">mm</MenuItem>
-                                <MenuItem value="in">in</MenuItem>
-                                <MenuItem value="cm">cm</MenuItem>
-                                <MenuItem value="deg">deg</MenuItem>
-                              </Select>
-                            </FormControl>
-                          </Box>
-                        </Box>
-                      );
-                    }
-                    
-                    
-                    
-                    if (colIndex === 4) {
-                      const mainDropdown = (
-                        <FormControl fullWidth size="small">
-                          <Select
-                            value={resultsValue[rowIndex] || ''}
-                            onChange={(e) => handleResultsChange(rowIndex, e.target.value)}
-                            sx={{
-                              color: 'black',
-                              '.MuiOutlinedInput-notchedOutline': { borderColor: 'lightgray' },
-                              '.MuiSvgIcon-root': { color: 'black' }
-                            }}
-                          >
-                            <MenuItem value="">- Select -</MenuItem>
-                            <MenuItem value="Variable">Variable</MenuItem>
-                            <MenuItem value="Attribute">Attribute</MenuItem>
-                            <MenuItem value="Not Reportable">Not Reportable</MenuItem>
-                          </Select>
-                        </FormControl>
-                      );
-
-                      if (resultsValue[rowIndex] === 'Attribute') {
-                        return (
-                          <Box>
-                            {mainDropdown}
-                            <FormControl fullWidth size="small" sx={{ mt: 1 }}>
-                               <InputLabel id={`attribute-label-${rowIndex}`}>Pass/Fail</InputLabel>
-                                <Select
-                                  labelId={`attribute-label-${rowIndex}`}
-                                  value={secondaryResults[rowIndex] || ''}
-                                  onChange={(e) => handleSecondaryResultsChange(rowIndex, e.target.value)}
-                                  label="Pass/Fail"
-                                  sx={{
-                                    color: 'black',
-                                    '.MuiOutlinedInput-notchedOutline': { borderColor: 'lightgray' },
-                                    '.MuiSvgIcon-root': { color: 'black' }
-                                  }}
-                                >
-                                  <MenuItem value="Pass">Pass</MenuItem>
-                                  <MenuItem value="Fail">Fail</MenuItem>
-                                </Select>
-                            </FormControl>
-                          </Box>
-                        );
-                      } else if (resultsValue[rowIndex] === 'Variable') {
-                        return (
-                          <Box>
-                            {mainDropdown}
-                            <Box sx={{ mt: 1 }}>
-                               <SmartTextField
-                                 label="Enter Value"
-                                 name={`secondary-result-${rowIndex}`}
-                                 formData={secondaryResults[rowIndex] || ''}
-                                 setField={(name, value) => handleSecondaryResultsChange(rowIndex, value)}
-                                 size="small"
-                                 sx={{
-                                   '.MuiOutlinedInput-notchedOutline': { borderColor: 'lightgray' }
-                                 }}
-                               />
-                            </Box>
-                          </Box>
-                        );
-                      } else {
-                        return mainDropdown;
-                      }
-                    }
-
-                    return (
+<TableBody>
+  {displayedRows.map((row, rowIndex) => {
+    // Calculate the true, global index of the row
+    const trueRowIndex = page * rowsPerPage + rowIndex;
+    
+    return (
+      <TableRow key={row.id}>
+        {Array(8).fill().map((_, colIndex) => {
+          const renderCell = () => {
+            if (colIndex === 0) { 
+              return (
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                  <SmartTextField
+                    label="Operation No."
+                    name={`cell-char-${trueRowIndex}`}
+                    formData={values[`cell-char-${trueRowIndex}`] || ''}
+                    setField={handleCellChange}
+                  />
+                  <SmartTextField
+                    label="Balloon No"
+                    name={`cell-bubble-${trueRowIndex}`}
+                    formData={values[`cell-bubble-${trueRowIndex}`] || ''}
+                    setField={handleCellChange}
+                  />
+                </Box>
+              );
+            }
+            if (colIndex === 2) {
+              return (
+                <FormControl fullWidth size="small">
+                  <Select
+                    value={extraField[`${trueRowIndex}-2`] || ''}
+                    onChange={(e) => setExtraField(prev => ({
+                      ...prev,
+                      [`${trueRowIndex}-2`]: e.target.value
+                    }))}
+                    sx={{
+                      color: 'black',
+                      '.MuiOutlinedInput-notchedOutline': { borderColor: 'lightgray' },
+                      '.MuiSvgIcon-root': { color: 'black' }
+                    }}
+                  >
+                    {['Minor', 'Note', 'Significant', 'Critical'].map(opt => (
+                      <MenuItem key={opt} value={opt}>{opt}</MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              );
+            }
+            if (colIndex === 3) {
+              return (
+                <Box
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 2.5fr 0.8fr",
+                    border: "1px solid #ddd",
+                    "& > div": {
+                      borderRight: "1px solid #ddd",
+                      padding: 1,
+                    },
+                    "& > div:last-child": { borderRight: "none" },
+                  }}
+                >
+                  {/* Description */}
+                  <Box>
+                    <Typography
+                      variant="caption"
+                      sx={{ fontWeight: "bold", display: "block", mb: 0.5, textAlign: "center", width: "100px", minWidth: "100px" }}
+                    >
+                      Description
+                    </Typography>
+                    <SmartTextField
+                      label=""
+                      name={`req-desc-${trueRowIndex}`}
+                      formData={values[`req-desc-${trueRowIndex}`] || ""}
+                      setField={handleCellChange}
+                      multiline
+                      rows={3}
+                    />
+                  </Box>
+                  {/* Specification */}
+                  <Box>
+                    <Typography
+                      variant="caption"
+                      sx={{ fontWeight: "bold", display: "block", mb: 0.5, textAlign: "center" }}
+                    >
+                      Specification
+                    </Typography>
+                    <FormControl size="small" fullWidth sx={{ mb: 1 }}>
+                      <Select
+                        value={values[`req-tol-${trueRowIndex}`] || ""}
+                        onChange={(e) => handleCellChange(`req-tol-${trueRowIndex}`, e.target.value)}
+                        displayEmpty
+                      >
+                        <MenuItem value="">Tolerance Type</MenuItem>
+                        <MenuItem value="Symmetrical">Symmetrical</MenuItem>
+                        <MenuItem value="Bilateral">Bilateral</MenuItem>
+                        <MenuItem value="Unilateral Upper">Unilateral Upper</MenuItem>
+                        <MenuItem value="Unilateral Lower">Unilateral Lower</MenuItem>
+                        <MenuItem value="Basic Dimension">Basic Dimension</MenuItem>
+                        <MenuItem value="Range Inclusive">Range Inclusive</MenuItem>
+                      </Select>
+                    </FormControl>
+                    {/* Conditional fields */}
+                    {values[`req-tol-${trueRowIndex}`] === "Symmetrical" && (
+                      <Box sx={{ display: "flex", gap: 1 }}>
+                        <SmartTextField
+                          label="Nominal"
+                          name={`req-sym-nom-${trueRowIndex}`}
+                          formData={values[`req-sym-nom-${trueRowIndex}`] || ""}
+                          setField={handleCellChange}
+                        />
+                        <SmartTextField
+                          label="High/Low Tol"
+                          name={`req-sym-tol-${trueRowIndex}`}
+                          formData={values[`req-sym-tol-${trueRowIndex}`] || ""}
+                          setField={handleCellChange}
+                        />
+                      </Box>
+                    )}
+                    {values[`req-tol-${trueRowIndex}`] === "Bilateral" && (
+                      <Box sx={{ display: "flex", gap: 1 }}>
+                        <SmartTextField
+                          label="Nominal"
+                          name={`req-bilat-nom-${trueRowIndex}`}
+                          formData={values[`req-bilat-nom-${trueRowIndex}`] || ""}
+                          setField={handleCellChange}
+                        />
+                        <SmartTextField
+                          label="High Tol"
+                          name={`req-bilat-high-${trueRowIndex}`}
+                          formData={values[`req-bilat-high-${trueRowIndex}`] || ""}
+                          setField={handleCellChange}
+                        />
+                        <SmartTextField
+                          label="Low Tol"
+                          name={`req-bilat-low-${trueRowIndex}`}
+                          formData={values[`req-bilat-low-${trueRowIndex}`] || ""}
+                          setField={handleCellChange}
+                        />
+                      </Box>
+                    )}
+                    {values[`req-tol-${trueRowIndex}`] === "Unilateral Upper" && (
                       <SmartTextField
-                        label=""
-                        name={`cell-${rowIndex}-${colIndex}`}
-                        formData={values[`cell-${rowIndex}-${colIndex}`] || ''}
+                        label="Upper Specification"
+                        name={`req-upper-${trueRowIndex}`}
+                        formData={values[`req-upper-${trueRowIndex}`] || ""}
                         setField={handleCellChange}
-                        multiline={colIndex === 0 || colIndex === 1 || colIndex === 5 || colIndex === 6 || colIndex === 7}
-    rows={colIndex === 7 ? 3 : 2} // Comments field taller
                       />
-                    );
-                  };
+                    )}
+                    {values[`req-tol-${trueRowIndex}`] === "Unilateral Lower" && (
+                      <SmartTextField
+                        label="Lower Specification"
+                        name={`req-lower-${trueRowIndex}`}
+                        formData={values[`req-lower-${trueRowIndex}`] || ""}
+                        setField={handleCellChange}
+                      />
+                    )}
+                    {values[`req-tol-${trueRowIndex}`] === "Basic Dimension" && (
+                      <SmartTextField
+                        label="Basic Value"
+                        name={`req-basic-${trueRowIndex}`}
+                        formData={values[`req-basic-${trueRowIndex}`] || ""}
+                        setField={handleCellChange}
+                      />
+                    )}
+                    {values[`req-tol-${trueRowIndex}`] === "Range Inclusive" && (
+                      <Box sx={{ display: "flex", gap: 1 }}>
+                        <SmartTextField
+                          label="Upper Specification"
+                          name={`req-range-up-${trueRowIndex}`}
+                          formData={values[`req-range-up-${trueRowIndex}`] || ""}
+                          setField={handleCellChange}
+                        />
+                        <SmartTextField
+                          label="Lower Specification"
+                          name={`req-range-low-${trueRowIndex}`}
+                          formData={values[`req-range-low-${trueRowIndex}`] || ""}
+                          setField={handleCellChange}
+                        />
+                      </Box>
+                    )}
+                    {/* GD&T Callout always visible */}
+                    <SmartTextField
+                      label="GD&T Callout"
+                      name={`req-gdt-${trueRowIndex}`}
+                      formData={values[`req-gdt-${trueRowIndex}`] || ""}
+                      setField={handleCellChange}
+                      allowSnapshot
+                      sx={{ mt: 1 }}
+                    />
+                  </Box>
+                  {/* Units */}
+                  <Box>
+                    <Typography
+                      variant="caption"
+                      sx={{ fontWeight: "bold", display: "block", mb: 0.5, textAlign: "center" }}
+                    >
+                      Units
+                    </Typography>
+                    <FormControl size="small" fullWidth>
+                      <Select
+                        value={values[`req-units-${trueRowIndex}`] || ""}
+                        onChange={(e) => handleCellChange(`req-units-${trueRowIndex}`, e.target.value)}
+                        displayEmpty
+                      >
+                        <MenuItem value="">Units</MenuItem>
+                        <MenuItem value="mm">mm</MenuItem>
+                        <MenuItem value="in">in</MenuItem>
+                        <MenuItem value="cm">cm</MenuItem>
+                        <MenuItem value="deg">deg</MenuItem>
+                      </Select>
+                    </FormControl>
+                  </Box>
+                </Box>
+              );
+            }
+            if (colIndex === 4) {
+              const mainDropdown = (
+                <FormControl fullWidth size="small">
+                  <Select
+                    value={resultsValue[trueRowIndex] || ''}
+                    onChange={(e) => handleResultsChange(trueRowIndex, e.target.value)}
+                    sx={{
+                      color: 'black',
+                      '.MuiOutlinedInput-notchedOutline': { borderColor: 'lightgray' },
+                      '.MuiSvgIcon-root': { color: 'black' }
+                    }}
+                  >
+                    <MenuItem value="">- Select -</MenuItem>
+                    <MenuItem value="Variable">Variable</MenuItem>
+                    <MenuItem value="Attribute">Attribute</MenuItem>
+                    <MenuItem value="Not Reportable">Not Reportable</MenuItem>
+                  </Select>
+                </FormControl>
+              );
+              if (resultsValue[trueRowIndex] === 'Attribute') {
+                return (
+                  <Box>
+                    {mainDropdown}
+                    <FormControl fullWidth size="small" sx={{ mt: 1 }}>
+                       <InputLabel id={`attribute-label-${trueRowIndex}`}>Pass/Fail</InputLabel>
+                        <Select
+  labelId={`attribute-label-${trueRowIndex}`}
+  value={secondaryResults[trueRowIndex] || ''}
+  onChange={(e) => handleSecondaryResultsChange(trueRowIndex, e.target.value)}
+  label="Pass/Fail"
+  sx={{
+    ...getAttributeStyleForRow(trueRowIndex),
+    color: 'black',
+    '.MuiOutlinedInput-notchedOutline': { borderColor: 'lightgray' },
+    '.MuiSvgIcon-root': { color: 'black' }
+  }}
+>
+  <MenuItem value="Pass">Pass</MenuItem>
+  <MenuItem value="Fail">Fail</MenuItem>
+</Select>
 
-                  return (
-                    <TableCell key={colIndex} sx={{ border: '1px solid #ddd' }}>
-                      {renderCell()}
-                    </TableCell>
-                  );
-                })}
-                <TableCell sx={{ border: '1px solid #ddd', textAlign: 'center' }}>
-                  {rowIndex === rows.length - 1 && (
-                    <IconButton onClick={addRow} size="small" sx={{ color: 'black' }}>
-                      <AddIcon />
-                    </IconButton>
-                  )}
-                  
-   
-   
-   <IconButton onClick={() => deleteRow(rowIndex)} size="small" sx={{ color: 'red' }}>
-     <DeleteIcon />
-   </IconButton>
- 
-                </TableCell>
-              </TableRow>
-            ))}
-            <div ref={rowsEndRef} />
-          </TableBody>
+                    </FormControl>
+                  </Box>
+                );
+              } else if (resultsValue[trueRowIndex] === 'Variable') {
+                return (
+                  <Box>
+                    {mainDropdown}
+                    <Box sx={{ mt: 1 }}>
+  <SmartTextField
+  label="Enter Value"
+  name={`secondary-result-${trueRowIndex}`}
+  formData={secondaryResults[trueRowIndex] || ""}
+  setField={(name, value) => handleSecondaryResultsChange(trueRowIndex, value)}
+  size="small"
+  sx={getSeriesStyleForRow(trueRowIndex)}
+/>
+
+</Box>
+
+                  </Box>
+                );
+              } else {
+                return mainDropdown;
+              }
+            }
+            return (
+              <SmartTextField
+                label=""
+                name={`cell-${trueRowIndex}-${colIndex}`}
+                formData={values[`cell-${trueRowIndex}-${colIndex}`] || ''}
+                setField={handleCellChange}
+                multiline={colIndex === 0 || colIndex === 1 || colIndex === 5 || colIndex === 6 || colIndex === 7}
+                rows={colIndex === 7 ? 3 : 2}
+              />
+            );
+          };
+          return (
+            <TableCell key={colIndex} sx={{ border: '1px solid #ddd' }}>
+              {renderCell()}
+            </TableCell>
+          );
+        })}
+        <TableCell sx={{ border: '1px solid #ddd', textAlign: 'center' }}>
+          {/* Note: The addRow button should not be here, as it adds a new row to the *end* of the array, not the end of the page. It should be outside the table. */}
+          
+          {/* The delete button logic is correct with `trueRowIndex` */}
+          <IconButton onClick={() => deleteRow(trueRowIndex)} size="small" sx={{ color: 'red' }}>
+            <DeleteIcon />
+          </IconButton>
+        </TableCell>
+      </TableRow>
+    );
+  })}
+  <div ref={rowsEndRef} />
+</TableBody>
         </Table>
       </TableContainer>
 
-      <Box mt={4} display="flex" justifyContent="space-between">
-        <Button
-          variant="outlined"
-          onClick={generateExcel}
-          sx={{
-            backgroundColor: '#1976d2',
-              color: 'white',
-              '&:hover': {
-                backgroundColor: '#1565c0',
-              },
-          }}
-        >
-          Download
-        </Button>
-        
-      <Button
-  variant="outlined"
-  onClick={handlePdfExport}
-  sx={{
-    backgroundColor: '#1976d2',
-    color: 'white',
-    '&:hover': { backgroundColor: '#1565c0' },
+      <TablePagination
+  rowsPerPageOptions={[10, 25, 50]}
+  component="div"
+  count={rows.length} // total number of rows
+  rowsPerPage={rowsPerPage}
+  page={page}
+  onPageChange={(event, newPage) => setPage(newPage)}
+  onRowsPerPageChange={(event) => {
+    setRowsPerPage(parseInt(event.target.value, 10));
+    setPage(0); // reset to the first page when rows per page changes
   }}
->
-  Download PDF
-</Button>
+/>
 
-<Button 
-  variant="contained" 
-  color="primary" 
-  onClick={() => performAction("save")}
-  sx={{ mr: 2 }}
->
-  Save
-</Button>
+<Box sx={{
+  mt: 2,
+  mb: 3,
+  p: 2,
+  borderRadius: 2,
+  bgcolor: "#fff",
+  boxShadow: "0 1px 3px rgba(0,0,0,0.08)",
+}}>
+  <Box sx={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 2 }}>
+    {/* Order: Save → Download → Download PDF → Submit → Go to Form 2 */}
+    <Button
+      variant="contained"
+      onClick={() => performAction("save")}
+      sx={{ flex: 1, minWidth: "150px" }}
+    >
+      Save
+    </Button>
 
+    <Button
+      variant="outlined"
+      onClick={generateExcel}
+      sx={{ flex: 1, minWidth: "150px" }}
+    >
+      Download Excel
+    </Button>
 
+    <Button
+      variant="outlined"
+      onClick={handlePdfExport}
+      sx={{ flex: 1, minWidth: "150px" }}
+    >
+      Download PDF
+    </Button>
 
-   <Button
-     variant="outlined"
-     onClick={goToForm2}
-     sx={{
-      backgroundColor: '#fff',
-      color: '#1976d2',
-      borderColor: '#1976d2',
-      '&:hover': {
-        backgroundColor: '#e3f2fd',
-      },
-     }}
-   >
-     Go to Form 2
-   </Button>
-        <Button
-          variant="outlined"
-          sx={{
-            backgroundColor: '#1976d2',
-              color: 'white',
-              '&:hover': {
-                backgroundColor: '#1565c0',
-              },
-          }}
-        >
-          Submit
-        </Button>
-      </Box>
+    <Button
+      variant="contained"
+      color="success"
+      onClick={handleSubmit}
+      sx={{ flex: 1, minWidth: "150px" }}
+    >
+      Submit
+    </Button>
+
+    <Button
+      variant="text"
+      color="primary"
+      onClick={goToForm2}
+      sx={{ flex: 1, minWidth: "150px" }}
+    >
+      Go to Form 2
+    </Button>
+  </Box>
+</Box>
+
     </Box>
   );
 }
