@@ -125,7 +125,38 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
   const [pageNumber, setPageNumber] = useState(1);
   const pageRef = useRef(null);
   const [isPdfWorkerLoaded, setIsPdfWorkerLoaded] = useState(false);
-  
+  // New flag to suppress re-opening suggestions right after a selection
+const [suppressNextSuggestions, setSuppressNextSuggestions] = useState(false);
+useEffect(() => {
+  const value = (formData ?? '').toString().trim();
+
+  // If we just selected an option, skip showing suggestions this time.
+  if (suppressNextSuggestions) {
+    setSuppressNextSuggestions(false);
+    setFilteredSuggestions([]);
+    setShowSuggestions(false);
+    return;
+  }
+
+  // If input empty, hide
+  if (!value) {
+    setFilteredSuggestions([]);
+    setShowSuggestions(false);
+    return;
+  }
+
+  const base = Array.isArray(suggestions) ? suggestions : [];
+  const filtered = base
+    .filter(s => s && s.toLowerCase().startsWith(value.toLowerCase()))
+    .slice(0, 25);
+
+  setFilteredSuggestions(filtered);
+
+  // Show only when there are options and the value isn't already an exact match
+  const exactMatch = filtered.length === 1 && filtered[0].toLowerCase() === value.toLowerCase();
+  setShowSuggestions(filtered.length > 0 && !exactMatch);
+}, [suggestions, formData, suppressNextSuggestions]);
+
   // New state for suggestions
   const [filteredSuggestions, setFilteredSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -422,6 +453,7 @@ useEffect(() => {
   
   const handleSuggestionClick = (suggestion) => {
     setField(name, suggestion);
+    setSuppressNextSuggestions(true);
     setShowSuggestions(false);
     setFilteredSuggestions([]);
   };
