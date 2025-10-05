@@ -100,16 +100,15 @@ const newRow = {
   vendorCode: '',
   customerApproval: '',
   certNumbers: ["",],
-  refDoc: '',
-  refDocFile: null,  // Used for Supplier's List
-  refDocText: '',    // Used for Supplier's List
+  
+    
   refDocFile2: null, // Reference Document 1
   refDocText2: '',   // Reference Document 1
   refDocFile3: null, // ✅ New Reference Document 2
   refDocText3: ''    // ✅ New Reference Document 2
 };
-
 const SmartTextField = React.memo(({ label, name, formData, setField, multiline, rows, suggestions = [], ...rest }) => {
+
   const [showIcons, setShowIcons] = useState(false);
   const fileRef = useRef(null);
   const [imageSrc, setImageSrc] = useState(null);
@@ -145,6 +144,26 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
       setIsPdfWorkerLoaded(true);
     }
   }, []);
+
+  // inside SmartTextField, near other hooks
+useEffect(() => {
+  const value = (formData ?? '').toString().trim();
+  // If input empty, hide
+  if (!value) {
+    setFilteredSuggestions([]);
+    setShowSuggestions(false);
+    return;
+  }
+
+  const base = Array.isArray(suggestions) ? suggestions : [];
+  const filtered = base
+    .filter(s => s && s.toLowerCase().startsWith(value.toLowerCase()))
+    .slice(0, 25);
+
+  setFilteredSuggestions(filtered);
+  setShowSuggestions(filtered.length > 0);
+}, [suggestions, formData]);
+
 
   const handleSpeechInput = () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -416,7 +435,12 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
         value={formData || ''}
         onChange={handleInputChange}
         title={formData || ''}
-        onFocus={() => setShowIcons(true)}
+        onFocus={() => {
+          setShowIcons(true);
+          if ((formData ?? '').toString().length && (suggestions?.length ?? 0) > 0) {
+            setShowSuggestions(true);
+          }
+        }}
         onBlur={() => setTimeout(() => { setShowIcons(false); setShowSuggestions(false); }, 180)}
         multiline
         minRows={rows || 1}
@@ -477,10 +501,20 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
           }}
         >
           {filteredSuggestions.map((suggestion, index) => (
-            <MenuItem key={index} onClick={() => handleSuggestionClick(suggestion)}>
-              {suggestion}
-            </MenuItem>
-          ))}
+  <MenuItem
+    key={`${suggestion}-${index}`}
+    onMouseDown={(e) => e.preventDefault()} // keep focus so click works
+    onClick={() => {
+      handleSuggestionClick(suggestion);
+      setField(name, suggestion);
+      setShowSuggestions(false);
+      
+    }}
+  >
+    {suggestion}
+  </MenuItem>
+))}
+
         </Paper>
       )}
       <input
@@ -698,6 +732,34 @@ const formStyles = {
 export default function Form2SetupScreen() {
   const navigate = useNavigate();
   const location = useLocation();
+  // Autocomplete state: rowKey -> array of suggestions
+const [supplierHints, setSupplierHints] = useState({});
+const supplierTimersRef = useRef({}); // rowKey -> timeout id
+const handleGoToForm3 = () => {
+  // Reuse your existing Next navigation (same destination)
+  handleNextToForm3();
+  };
+const fetchSuppliers = useCallback((prefix, rowKey) => {
+  // debounce per row
+  if (supplierTimersRef.current[rowKey]) {
+    clearTimeout(supplierTimersRef.current[rowKey]);
+  }
+  supplierTimersRef.current[rowKey] = setTimeout(async () => {
+    try {
+      const term = (prefix ?? "").trim();
+     if (!term) {
+        setSupplierHints(prev => ({ ...prev, [rowKey]: [] }));
+        return;
+      }
+      const q = encodeURIComponent(prefix || "");
+      const { data } = await axios.get(`http://127.0.0.1:5000/api/suppliers?prefix=${q}&limit=25`);
+      setSupplierHints(prev => ({ ...prev, [rowKey]: data?.suppliers || [] }));
+    } catch (e) {
+      setSupplierHints(prev => ({ ...prev, [rowKey]: [] }));
+    }
+  }, 75);
+}, []);
+
   const [formData, setFormData] = useState({
     partNumber: '',
     partName: '',
@@ -891,210 +953,217 @@ const performAction = (action) => {
 
 
   const handlePdfExport = () => {
-    const doc = new jsPDF('p', 'mm', 'a4');
-    let yPos = 15;
-    const margin = 10;
-    const pageWidth = doc.internal.pageSize.getWidth();
-
-    doc.setFont('helvetica');
-    doc.setTextColor(51, 51, 51);
-
-    // Title
-    doc.setFontSize(12);
-    doc.setFont('helvetica', 'normal');
-    doc.text(
-      'Form 2: Product Accountability – Materials, Special Processes, and Functional Testing',
-      pageWidth / 2,
-      yPos,
-      { align: 'center' }
-    );
-    yPos += 10;
-
-    const drawBox = (label, value, x, y, width, height) => {
-      doc.setFontSize(8);
+      const doc = new jsPDF('p', 'mm', 'a4');
+      let yPos = 15;
+      const margin = 10;
+      const pageWidth = doc.internal.pageSize.getWidth();
+  
+      doc.setFont('helvetica');
+      doc.setTextColor(51, 51, 51);
+  
+      // Title
+      doc.setFontSize(12);
       doc.setFont('helvetica', 'normal');
-      doc.text(label, x + 2, y + 4);
-      doc.setFontSize(10);
-      doc.setFont('helvetica', 'bold');
-      const lines = doc.splitTextToSize(value || '', width - 4);
-      doc.rect(x, y, width, height);
-      doc.text(lines, x + 2, y + 8);
-    };
-
-    const calculateBoxHeight = (value, width, minHeight) => {
-      const lines = doc.splitTextToSize(value || '', width - 4);
-      const textHeight = lines.length * 4;
-      return Math.max(minHeight, textHeight + 6);
-    };
-
-    // ---------- Top Fields ----------
-    const fieldWidth = (pageWidth - margin * 2) / 4;
-    const topFields = [
-      { label: '1. Part Number', value: formData.partNumber },
-      { label: '2. Part Name', value: formData.partName },
-      { label: '3. Serial Number', value: formData.serialNumber },
-      { label: '4. FAIR Identifier', value: formData.fairIdentifier },
-    ];
-
-    const maxTopHeight = Math.max(
-      ...topFields.map((f) => calculateBoxHeight(f.value, fieldWidth, 10))
-    );
-    topFields.forEach((field, i) => {
-      drawBox(field.label, field.value, margin + i * fieldWidth, yPos, fieldWidth, maxTopHeight);
-    });
-    yPos += maxTopHeight + 5;
-
-    // ---------- Table Drawing ----------
-    const drawTable = (title, sectionData, headers) => {
-      if (yPos + 20 > doc.internal.pageSize.getHeight() - margin) {
+      doc.text(
+        'Form 2: Product Accountability – Materials, Special Processes, and Functional Testing',
+        pageWidth / 2,
+        yPos,
+        { align: 'center' }
+      );
+      yPos += 10;
+  
+      const drawBox = (label, value, x, y, width, height) => {
+        doc.setFontSize(8);
+        doc.setFont('helvetica', 'normal');
+        doc.text(label, x + 2, y + 4);
+        doc.setFontSize(10);
+        doc.setFont('helvetica', 'bold');
+        const lines = doc.splitTextToSize(value || '', width - 4);
+        doc.rect(x, y, width, height);
+        doc.text(lines, x + 2, y + 8);
+      };
+  
+      const calculateBoxHeight = (value, width, minHeight) => {
+        const lines = doc.splitTextToSize(value || '', width - 4);
+        const textHeight = lines.length * 4;
+        return Math.max(minHeight, textHeight + 6);
+      };
+  
+      // ---------- Top Fields ----------
+      const fieldWidth = (pageWidth - margin * 2) / 4;
+      const topFields = [
+        { label: '1. Part Number', value: formData.partNumber },
+        { label: '2. Part Name', value: formData.partName },
+        { label: '3. Serial Number', value: formData.serialNumber },
+        { label: '4. FAIR Identifier', value: formData.fairIdentifier },
+      ];
+  
+      const maxTopHeight = Math.max(
+        ...topFields.map((f) => calculateBoxHeight(f.value, fieldWidth, 10))
+      );
+      topFields.forEach((field, i) => {
+        drawBox(field.label, field.value, margin + i * fieldWidth, yPos, fieldWidth, maxTopHeight);
+      });
+      yPos += maxTopHeight + 5;
+  
+      // ---------- Table Drawing ----------
+      const drawTable = (title, sectionData, headers) => {
+        if (yPos + 20 > doc.internal.pageSize.getHeight() - margin) {
+          doc.addPage();
+          yPos = margin;
+        }
+  
+        doc.setFontSize(11);
+        doc.setFont('helvetica', 'bold');
+        doc.text(title, margin, yPos);
+        yPos += 5;
+  
+        doc.setFontSize(8);
+        doc.setFont('helvetica', 'bold');
+        const tableWidth = pageWidth - margin * 2;
+        const colWidths = [
+          tableWidth * 0.12, // 5. Material/Process Name
+          tableWidth * 0.15, // 6. Specification Number
+          tableWidth * 0.09, // 7. Code
+          tableWidth * 0.15, // 8. Supplier
+          tableWidth * 0.15, // 8a. Supplier List
+          tableWidth * 0.10, // 9. Customer Approval Verification
+          tableWidth * 0.13, // 10. Certificate of Conformance Number
+          tableWidth * 0.13, // Reference Document
+        ];
+  
+        const headerHeight = 12;
+        let x = margin;
+        headers.forEach((header, i) => {
+          doc.rect(x, yPos, colWidths[i], headerHeight);
+          const headerLines = doc.splitTextToSize(header, colWidths[i] - 2);
+          const headerYOffset = (headerHeight - headerLines.length * 3.5) / 2;
+          doc.text(headerLines, x + 1, yPos + 4 + headerYOffset);
+          x += colWidths[i];
+        });
+        yPos += headerHeight;
+  
+        doc.setFontSize(8);
+        doc.setFont('helvetica', 'normal');
+        sectionData.forEach((row) => {
+          // IMPORTANT: map to your actual fields
+          // Suppliers List value lives in refDocFile/refDocText
+          const suppliersListValue =
+            (row.refDocFile && row.refDocFile.name) || row.refDocText || '';
+  
+  // ✅ MODIFIED: Combine both reference document file names
+  const refDocNames = [];
+  if (row.refDocFile2 && row.refDocFile2.name) {
+    refDocNames.push('Balloon Diagram: ' + row.refDocFile2.name);
+  }
+  if (row.refDocFile3 && row.refDocFile3.name) {
+    refDocNames.push('COC: ' + row.refDocFile3.name);
+  }
+  const referenceDocValue = refDocNames.join('\n');
+  
+          const certs = (row.certNumbers || []).filter(Boolean).join('\n');
+  
+        // ✅ MODIFIED: Combine Supplier and Vendor Code
+        const supplierValue = row.field3 || '';
+        const finalSupplierValue = row.vendorCode 
+              ? `${supplierValue} , Vendor Code: ${row.vendorCode}` 
+              : supplierValue;
+  
+          const textLines = [
+            doc.splitTextToSize(row.field0 || '', colWidths[0] - 2),
+            doc.splitTextToSize(row.field1 || '', colWidths[1] - 2),
+            doc.splitTextToSize(row.field2 || '', colWidths[2] - 2),
+            doc.splitTextToSize(finalSupplierValue, colWidths[3] - 2), // Use the new combined value here
+            doc.splitTextToSize(suppliersListValue, colWidths[4] - 2),  // Suppliers List (file name or OCR text)
+            doc.splitTextToSize(row.customerApproval || '', colWidths[5] - 2), // 9
+            doc.splitTextToSize(certs, colWidths[6] - 2),    // 10
+            doc.splitTextToSize(referenceDocValue, colWidths[7] - 2),   // Reference Document
+          ];
+  
+          const cellHeights = textLines.map((lines) => lines.length * 4.5 + 2);
+          const rowHeight = Math.max(...cellHeights, 7);
+  
+          if (yPos + rowHeight > doc.internal.pageSize.getHeight() - margin) {
+            doc.addPage();
+            yPos = margin;
+  
+            // re-draw headers on new page
+            doc.setFontSize(8);
+            doc.setFont('helvetica', 'bold');
+            let currentX = margin;
+            headers.forEach((header, i) => {
+              doc.rect(currentX, yPos, colWidths[i], headerHeight);
+              const headerLines = doc.splitTextToSize(header, colWidths[i] - 2);
+              const headerYOffset = (headerHeight - headerLines.length * 3.5) / 2;
+              doc.text(headerLines, currentX + 1, yPos + 4 + headerYOffset);
+              currentX += colWidths[i];
+            });
+            yPos += headerHeight;
+            doc.setFont('helvetica', 'normal');
+          }
+  
+          let currentX = margin;
+          textLines.forEach((lines, i) => {
+            doc.rect(currentX, yPos, colWidths[i], rowHeight);
+            const textHeight = lines.length * 4.5;
+            const verticalOffset = (rowHeight - textHeight) / 2;
+            doc.text(lines, currentX + 1, yPos + verticalOffset + 4);
+            currentX += colWidths[i];
+          });
+  
+          yPos += rowHeight;
+        });
+  
+        yPos += 5;
+      };
+  
+      // ---------- Table Headers (for PDF) ----------
+      const pdfTableHeaders = [
+        '5. Material/Process Name',
+        '6. Specification Number',
+        '7. Code',
+        '8. Supplier',
+        '8a. Supplier List',
+        '9. Customer Approval Verification',
+        '10. Certificate of Conformance Number',
+        'Reference Document',
+      ];
+  
+      drawTable('Materials', formData.materials, pdfTableHeaders);
+      drawTable('Processes', formData.processes, pdfTableHeaders);
+      drawTable('Inspections', formData.inspections, pdfTableHeaders);
+  
+      // ---------- Bottom Fields ----------
+      const bottomFieldWidth = (pageWidth - margin * 2) / 2;
+      const maxBottomHeight = Math.max(
+        calculateBoxHeight(formData.functionalTestNumber, bottomFieldWidth, 10),
+        calculateBoxHeight(formData.acceptanceReportNumber, bottomFieldWidth, 10)
+      );
+  
+      if (yPos + maxBottomHeight > doc.internal.pageSize.getHeight() - margin) {
         doc.addPage();
         yPos = margin;
       }
-
-      doc.setFontSize(11);
-      doc.setFont('helvetica', 'bold');
-      doc.text(title, margin, yPos);
-      yPos += 5;
-
-      doc.setFontSize(8);
-      doc.setFont('helvetica', 'bold');
-      const tableWidth = pageWidth - margin * 2;
-      const colWidths = [
-        tableWidth * 0.12, // 5. Material/Process Name
-        tableWidth * 0.15, // 6. Specification Number
-        tableWidth * 0.09, // 7. Code
-        tableWidth * 0.15, // 8. Supplier
-        tableWidth * 0.15, // 8a. Supplier List
-        tableWidth * 0.10, // 9. Customer Approval Verification
-        tableWidth * 0.13, // 10. Certificate of Conformance Number
-        tableWidth * 0.13, // Reference Document
-      ];
-
-      const headerHeight = 12;
-      let x = margin;
-      headers.forEach((header, i) => {
-        doc.rect(x, yPos, colWidths[i], headerHeight);
-        const headerLines = doc.splitTextToSize(header, colWidths[i] - 2);
-        const headerYOffset = (headerHeight - headerLines.length * 3.5) / 2;
-        doc.text(headerLines, x + 1, yPos + 4 + headerYOffset);
-        x += colWidths[i];
-      });
-      yPos += headerHeight;
-
-      doc.setFontSize(8);
-      doc.setFont('helvetica', 'normal');
-      sectionData.forEach((row) => {
-        // IMPORTANT: map to your actual fields
-        // Suppliers List value lives in refDocFile/refDocText
-        const suppliersListValue =
-          (row.refDocFile && row.refDocFile.name) || row.refDocText || '';
-
-// ✅ MODIFIED: Combine both reference document file names
-const refDocNames = [];
-if (row.refDocFile2 && row.refDocFile2.name) {
-  refDocNames.push('Balloon Diagram: ' + row.refDocFile2.name);
-}
-if (row.refDocFile3 && row.refDocFile3.name) {
-  refDocNames.push('COC: ' + row.refDocFile3.name);
-}
-const referenceDocValue = refDocNames.join('\n');
-
-        const certs = (row.certNumbers || []).filter(Boolean).join('\n');
-
-        const textLines = [
-          doc.splitTextToSize(row.field0 || '', colWidths[0] - 2),
-          doc.splitTextToSize(row.field1 || '', colWidths[1] - 2),
-          doc.splitTextToSize(row.field2 || '', colWidths[2] - 2),
-          doc.splitTextToSize(row.field3 || '', colWidths[3] - 2),    // Supplier
-          doc.splitTextToSize(suppliersListValue, colWidths[4] - 2),  // Suppliers List (file name or OCR text)
-          doc.splitTextToSize(row.customerApproval || '', colWidths[5] - 2), // 9
-          doc.splitTextToSize(certs, colWidths[6] - 2),    // 10
-          doc.splitTextToSize(referenceDocValue, colWidths[7] - 2),   // Reference Document
-        ];
-
-        const cellHeights = textLines.map((lines) => lines.length * 4.5 + 2);
-        const rowHeight = Math.max(...cellHeights, 7);
-
-        if (yPos + rowHeight > doc.internal.pageSize.getHeight() - margin) {
-          doc.addPage();
-          yPos = margin;
-
-          // re-draw headers on new page
-          doc.setFontSize(8);
-          doc.setFont('helvetica', 'bold');
-          let currentX = margin;
-          headers.forEach((header, i) => {
-            doc.rect(currentX, yPos, colWidths[i], headerHeight);
-            const headerLines = doc.splitTextToSize(header, colWidths[i] - 2);
-            const headerYOffset = (headerHeight - headerLines.length * 3.5) / 2;
-            doc.text(headerLines, currentX + 1, yPos + 4 + headerYOffset);
-            currentX += colWidths[i];
-          });
-          yPos += headerHeight;
-          doc.setFont('helvetica', 'normal');
-        }
-
-        let currentX = margin;
-        textLines.forEach((lines, i) => {
-          doc.rect(currentX, yPos, colWidths[i], rowHeight);
-          const textHeight = lines.length * 4.5;
-          const verticalOffset = (rowHeight - textHeight) / 2;
-          doc.text(lines, currentX + 1, yPos + verticalOffset + 4);
-          currentX += colWidths[i];
-        });
-
-        yPos += rowHeight;
-      });
-
-      yPos += 5;
+  
+      drawBox('11. Functional Test Number', formData.functionalTestNumber, margin, yPos, bottomFieldWidth, maxBottomHeight);
+      drawBox('12. Acceptance Report Number', formData.acceptanceReportNumber, margin + bottomFieldWidth, yPos, bottomFieldWidth, maxBottomHeight);
+  
+      yPos += maxBottomHeight + 5;
+  
+      const commentsHeight = calculateBoxHeight(formData.comments, pageWidth - margin * 2, 20);
+      if (yPos + commentsHeight > doc.internal.pageSize.getHeight() - margin) {
+        doc.addPage();
+        yPos = margin;
+      }
+      drawBox('13. Comments', formData.comments, margin, yPos, pageWidth - margin * 2, commentsHeight);
+  
+      doc.save('FAIR_Form2_Report.pdf');
     };
-
-    // ---------- Table Headers (for PDF) ----------
-    const pdfTableHeaders = [
-      '5. Material/Process Name',
-      '6. Specification Number',
-      '7. Code',
-      '8. Supplier',
-      '8a. Supplier List',
-      '9. Customer Approval Verification',
-      '10. Certificate of Conformance Number',
-      'Reference Document',
-    ];
-
-    drawTable('Materials', formData.materials, pdfTableHeaders);
-    drawTable('Processes', formData.processes, pdfTableHeaders);
-    drawTable('Inspections', formData.inspections, pdfTableHeaders);
-
-    // ---------- Bottom Fields ----------
-    const bottomFieldWidth = (pageWidth - margin * 2) / 2;
-    const maxBottomHeight = Math.max(
-      calculateBoxHeight(formData.functionalTestNumber, bottomFieldWidth, 10),
-      calculateBoxHeight(formData.acceptanceReportNumber, bottomFieldWidth, 10)
-    );
-
-    if (yPos + maxBottomHeight > doc.internal.pageSize.getHeight() - margin) {
-      doc.addPage();
-      yPos = margin;
-    }
-
-    drawBox('11. Functional Test Number', formData.functionalTestNumber, margin, yPos, bottomFieldWidth, maxBottomHeight);
-    drawBox('12. Acceptance Report Number', formData.acceptanceReportNumber, margin + bottomFieldWidth, yPos, bottomFieldWidth, maxBottomHeight);
-
-    yPos += maxBottomHeight + 5;
-
-    const commentsHeight = calculateBoxHeight(formData.comments, pageWidth - margin * 2, 20);
-    if (yPos + commentsHeight > doc.internal.pageSize.getHeight() - margin) {
-      doc.addPage();
-      yPos = margin;
-    }
-    drawBox('13. Comments', formData.comments, margin, yPos, pageWidth - margin * 2, commentsHeight);
-
-    doc.save('FAIR_Form2_Report.pdf');
-  };
 
 
 // Add this function inside the Form2SetupScreen component,
 // for example, right after the handleNextToForm3 function
+// Place this function inside your Form2SetupScreen component
 const handleExcelExport = () => {
   const workbook = XLSX.utils.book_new();
   const worksheet = XLSX.utils.json_to_sheet([]);
@@ -1117,7 +1186,7 @@ const handleExcelExport = () => {
     rowIndex++;
 
     const tableData = sectionData.map(row => {
-      const suppliersListValue = (row.refDocFile && row.refDocFile.name) || row.refDocText || '';
+      
       const certs = (row.certNumbers || []).filter(Boolean).join('\n');
       const refDocNames = [];
       if (row.refDocFile2 && row.refDocFile2.name) {
@@ -1127,22 +1196,37 @@ const handleExcelExport = () => {
         refDocNames.push('COC: ' + row.refDocFile3.name);
       }
       const referenceDocValue = refDocNames.join('\n');
+
+            const supplierValue = row.field3 || '';
+const finalSupplierValue = row.vendorCode 
+    ? `${supplierValue} , Vendor Code: ${row.vendorCode}` 
+    : supplierValue;
+
       return [
-        row.field0 || '', row.field1 || '', row.field2 || '', row.field3 || '',
-        suppliersListValue, row.customerApproval || '', certs, referenceDocValue,
+        row.field0 || '',
+        row.field1 || '',
+        row.field2 || '',
+        finalSupplierValue,
+        row.customerApproval || '',
+        certs,
+        referenceDocValue,
       ];
     });
-
     XLSX.utils.sheet_add_aoa(worksheet, tableData, { origin: -1 });
     rowIndex += tableData.length;
   };
 
   const pdfTableHeaders = [
-    '5. Material/Process Name', '6. Specification Number', '7. Code', '8. Supplier',
-    '8a. Supplier List', '9. Customer Approval Verification', '10. Certificate of Conformance Number',
+    '5. Material/Process Name',
+    '6. Specification Number',
+    '7. Code',
+    '8. Supplier', // This header now represents both values
+    '8a. Supplier List',
+    '9. Customer Approval Verification',
+    '10. Certificate of Conformance Number',
     'Reference Document',
   ];
-  
+
   addTable('Materials', formData.materials || [], pdfTableHeaders);
   addTable('Processes', formData.processes || [], pdfTableHeaders);
   addTable('Inspections', formData.inspections || [], pdfTableHeaders);
@@ -1245,7 +1329,6 @@ const handleExcelExport = () => {
     '6. Specification Number',
     '7. Code',
     '8. Supplier',
-    'Supplier\'s List',
     '9. Customer Approval Verification',
     '10. Certificate of Conformance Number',
     'Reference Document',
@@ -1273,11 +1356,9 @@ const handleExcelExport = () => {
             const isVerificationField = i >= 1 && i <= 2; // For fields 6 and 7
 const isSupplierField = i === 3;              // For field 8
 
-// Suggestions for supplier field
-const suggestions =
-  isSupplierField && row.refDocText
-    ? row.refDocText.split('\n').map(s => s.trim()).filter(s => s)
-    : [];
+// Suggestions for supplier field (from backend)
+const rowKey = `${section}-${index}`;
+const suggestions = isSupplierField ? (supplierHints[rowKey] || []) : [];
 
 // ---------------- Supplier Field Validation ----------------
 const isSupplierMatch =
@@ -1323,48 +1404,57 @@ if (isSupplierField) {
             return (
               <TableCell key={i} sx={{ border: '1px solid #ccc', minWidth: i === 0 ? 150 : 'auto' }}>
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                <FieldWithDismissableHelper
-  label=""
-  name={fieldName}
-  formData={fieldValue || ''}
-  setField={(name, value) => setField(name, value, index, section)}
-  error={isError}
-  helperText={helperText}
-  suggestions={suggestions}
-  sx={
-  isSuccess
-    ? {
-        '& .MuiOutlinedInput-root': {
-          '& fieldset': { borderColor: 'green !important' },
-          '&:hover fieldset': { borderColor: 'green !important' },
-          '&.Mui-focused fieldset': { borderColor: 'green !important' },
-        },
-        '& .MuiFormHelperText-root': { color: 'green !important' },
+                {(() => {
+  const rowKey = `${section}-${index}`;
+  const isSupplier = isSupplierField; // you already set this above (i === 3)
+  const supplierSuggestions = isSupplier ? (supplierHints[rowKey] || []) : [];
+
+  return (
+    <FieldWithDismissableHelper
+      label=""
+      name={fieldName}
+      formData={fieldValue || ''}
+      setField={(name, value) => {
+        setField(name, value, index, section);
+        if (isSupplier) fetchSuppliers(value || '', rowKey); // 🔑 fetch as you type
+      }}
+      error={isError}
+      helperText={helperText}
+      suggestions={supplierSuggestions}
+      sx={
+        isSuccess
+          ? {
+              '& .MuiOutlinedInput-root': {
+                '& fieldset': { borderColor: 'green !important' },
+                '&:hover fieldset': { borderColor: 'green !important' },
+                '&.Mui-focused fieldset': { borderColor: 'green !important' },
+              },
+              '& .MuiFormHelperText-root': { color: 'green !important' },
+            }
+          : isWarning
+          ? {
+              '& .MuiOutlinedInput-root': {
+                '& fieldset': { borderColor: 'lightgreen !important' },
+                '&:hover fieldset': { borderColor: 'lightgreen !important' },
+                '&.Mui-focused fieldset': { borderColor: 'lightgreen !important' },
+              },
+              '& .MuiFormHelperText-root': { color: 'red !important' },
+            }
+          : isError
+          ? {
+              '& .MuiOutlinedInput-root': {
+                '& fieldset': { borderColor: 'red !important' },
+                '&:hover fieldset': { borderColor: 'red !important' },
+                '&.Mui-focused fieldset': { borderColor: 'red !important' },
+              },
+              '& .MuiFormHelperText-root': { color: 'red !important' },
+            }
+          : {}
       }
-    : isWarning
-? {
-    '& .MuiOutlinedInput-root': {
-      '& fieldset': { borderColor: 'lightgreen !important' },
-      '&:hover fieldset': { borderColor: 'lightgreen !important' },
-      '&.Mui-focused fieldset': { borderColor: 'lightgreen !important' },
-    },
-    '& .MuiFormHelperText-root': { color: 'red !important' },   // 👈 now red
-  }
+    />
+  );
+})()}
 
-    : isError
-    ? {
-        '& .MuiOutlinedInput-root': {
-          '& fieldset': { borderColor: 'red !important' },
-          '&:hover fieldset': { borderColor: 'red !important' },
-          '&.Mui-focused fieldset': { borderColor: 'red !important' },
-        },
-        '& .MuiFormHelperText-root': { color: 'red !important' },
-      }
-    : {}
-}
-
-
-/>
 
 {/* CONDITIONAL VENDOR CODE FIELD within the same cell */}
 {isSupplierField && row.customerApproval === 'Yes' && (
@@ -1384,63 +1474,7 @@ if (isSupplierField) {
           })}
 
           {/* Supplier's List Field with file upload functionality */}
-          <TableCell sx={{ border: '1px solid #ccc' }}>
-            <Box display="flex" alignItems="center">
-              {/* Hidden file input */}
-              <input
-                id={`file-upload-${index}-${section}`}
-                type="file"
-                accept=".pdf,.doc,.docx,.jpg,.png"
-                style={{ display: "none" }}
-                onChange={async (e) => {
-                  const file = e.target.files[0];
-                  if (!file) return;
-                  setField("refDocFile", file, index, section);
-
-                  const formDataFile = new FormData();
-                  formDataFile.append("file", file);
-
-                  try {
-                    const response = await axios.post(
-                      "http://127.0.0.1:5000/api/extract-text",
-                      formDataFile
-                    );
-                    const extractedText = response.data.extracted_text || "";
-                    setField("refDocText", extractedText, index, section);
-                  } catch (err) {
-                    console.error("OCR error:", err);
-                    setField("refDocText", "", index, section);
-                  }
-                }}
-              />
-
-              {/* Upload Icon */}
-              <label htmlFor={`file-upload-${index}-${section}`}>
-                <IconButton component="span" color="primary" size="small">
-                  <UploadFileIcon />
-                </IconButton>
-              </label>
-
-              {/* Show file name and delete button */}
-              {row.refDocFile && (
-                <Box display="flex" alignItems="center" ml={1}>
-                  <Typography variant="caption" sx={{ mr: 1 }}>
-                    {row.refDocFile.name}
-                  </Typography>
-                  <IconButton
-                    size="small"
-                    color="error"
-                    onClick={() => {
-                      setField("refDocFile", null, index, section);
-                      setField("refDocText", "", index, section);
-                    }}
-                  >
-                    <DeleteIcon fontSize="small" />
-                  </IconButton>
-                </Box>
-              )}
-            </Box>
-          </TableCell>
+          
 
           {/* Customer Approval Dropdown */}
           <TableCell sx={{ border: '1px solid #ccc' }}>{customerApprovalDropdown(section, index)}</TableCell>
@@ -1671,7 +1705,7 @@ if (isSupplierField) {
                 <TableHead>
                   <TableRow>
                     <TableCell
-                      colSpan={8}
+                      colSpan={7}
                       align="center"
                       sx={{ border: '1px solid #ccc', color: '#333', backgroundColor: '#e0e0e0', fontWeight: 'bold' }}
                     >
@@ -1730,47 +1764,69 @@ if (isSupplierField) {
           </Grid>
         </Grid>
 
-        <Stack direction="row" spacing={2} justifyContent="flex-end" mt={4}>
-          <Button
-            variant="countained"
-            onClick={handleGoToForm1}
-       
-          >
-            Go to Form 1
-          </Button>
-          <Button
-            variant="contained"
-            color="primary"
-            onClick={handlePdfExport}
-          >
-            Download PDF
-          </Button>
+        {/* Footer toolbar – keeps the same placement */}
+<Box sx={{ mt: 4 }}>
+  <Box
+    sx={{
+      display: "flex",
+      justifyContent: "space-between",
+      flexWrap: "wrap",
+      gap: 2,
+      p: 2,
+      bgcolor: "#fff",
+      borderRadius: 2,
+      boxShadow: "0 1px 3px rgba(0,0,0,0.08)",
+    }}
+  >
+    {/* Save */}
+    <Button
+      variant="contained"
+      onClick={handleSave}
+      sx={{ flex: 1, minWidth: 160 }}
+    >
+      Save
+    </Button>
 
-<button onClick={() => handleExcelExport(formData)}>
-  Download Excel
-</button>
-          <Button
-            variant="contained"
-            color="primary"
-            onClick={handleSave}
-          >
-            Save
-          </Button>
+    
 
-          <Button
-            variant="contained"
-            onClick={handleNextToForm3}
-            sx={{
-              backgroundColor: '#1976d2',
-              color: 'white',
-              '&:hover': {
-                backgroundColor: '#1565c0',
-              },
-            }}
-          >
-            Next
-          </Button>
-        </Stack>
+    {/* Download Excel */}
+    <Button
+      variant="outlined"
+      onClick={() => handleExcelExport(formData)}
+      sx={{ flex: 1, minWidth: 160 }}
+    >
+      Download Excel
+    </Button>
+
+    {/* Download PDF */}
+    <Button
+      variant="outlined"
+      onClick={handlePdfExport}
+      sx={{ flex: 1, minWidth: 160 }}
+    >
+      Download PDF
+    </Button>
+
+    {/* Go to Form 1 */}
+    <Button
+      variant="text"
+      onClick={handleGoToForm1}
+      sx={{ flex: 1, minWidth: 160 }}
+    >
+      Go to Form 1
+    </Button>
+
+    {/* Go to Form 3 (explicit link, same as Next) */}
+    <Button
+      variant="text"
+      onClick={handleNextToForm3}
+      sx={{ flex: 1, minWidth: 160 }}
+    >
+      Go to Form 3
+    </Button>
+  </Box>
+</Box>
+
       </Paper>
 
       {/* Validation Dialog */}
