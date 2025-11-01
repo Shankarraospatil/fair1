@@ -559,51 +559,113 @@ useEffect(() => {
       />
 
       {/* Dialog for Image Cropping */}
-      <Dialog open={open} onClose={() => { setOpen(false); setImageSrc(null); setCrop(undefined); }} maxWidth="md" fullWidth>
-        <DialogTitle>
-          Crop Image for OCR
-          {isExtractButtonDisabled && (
-            <Typography variant="caption" color="text.secondary" sx={{ ml: 2 }}>
-              Please select a crop area.
-            </Typography>
-          )}
-        </DialogTitle>
-        <DialogContent dividers>
-          {/* Controls: Zoom & Rotation */}
-          <Box sx={{ display: "flex", justifyContent: "center", gap: 2, mb: 2, flexWrap: "wrap" }}>
-            <Button startIcon={<ZoomOutIcon />} onClick={() => setImgZoom((z) => Math.max(0.5, +(z - 0.1).toFixed(2)))}>ZOOM OUT</Button>
-            <Button startIcon={<ZoomInIcon />} onClick={() => setImgZoom((z) => Math.min(3, +(z + 0.1).toFixed(2)))}>ZOOM IN</Button>
-            <Button startIcon={<RotateLeftIcon />} onClick={() => setImgRotation((r) => (r + 270) % 360)}>ROTATE -90°</Button>
-            <Button startIcon={<RotateRightIcon />} onClick={() => setImgRotation((r) => (r + 90) % 360)}>ROTATE +90°</Button>
-            <Button startIcon={<RestartAltIcon />} onClick={() => { setImgZoom(1); setImgRotation(0); }}>RESET</Button>
-          </Box>
+<Dialog
+  open={open}
+  onClose={() => {
+    setOpen(false);
+    setImageSrc(null);
+    setCrop(undefined);
+  }}
+  fullWidth
+  maxWidth="xl"
+  PaperProps={{
+    sx: {
+      overflow: 'visible',      // ✅ dialog paper allows overflow
+      maxHeight: '90vh',
+      maxWidth: '95vw',
+    },
+  }}
+>
+  <DialogTitle>
+    Crop Image for OCR
+    {isExtractButtonDisabled && (
+      <Typography variant="caption" color="text.secondary" sx={{ ml: 2 }}>
+        Please select a crop area.
+      </Typography>
+    )}
+  </DialogTitle>
 
+  <DialogContent
+    dividers
+    sx={{
+      overflow: 'auto',         // ✅ enables both horizontal & vertical scroll
+      display: 'block',         // ❗ prevent flex clipping
+      maxHeight: '80vh',
+      maxWidth: '90vw',
+      p: 2,
+    }}
+  >
+    {/* Controls: Zoom & Rotation */}
+    <Box sx={{ display: "flex", justifyContent: "center", gap: 2, mb: 2, flexWrap: "wrap" }}>
+      <Button startIcon={<ZoomOutIcon />} onClick={() => setImgZoom((z) => Math.max(0.5, +(z - 0.1).toFixed(2)))}>ZOOM OUT</Button>
+      <Button startIcon={<ZoomInIcon />} onClick={() => setImgZoom((z) => Math.min(3, +(z + 0.1).toFixed(2)))}>ZOOM IN</Button>
+      <Button startIcon={<RotateLeftIcon />} onClick={() => setImgRotation((r) => (r + 270) % 360)}>ROTATE -90°</Button>
+      <Button startIcon={<RotateRightIcon />} onClick={() => setImgRotation((r) => (r + 90) % 360)}>ROTATE +90°</Button>
+      <Button startIcon={<RestartAltIcon />} onClick={() => { setImgZoom(1); setImgRotation(0); }}>RESET</Button>
+    </Box>
 
-          {imageSrc && (
-            <ReactCrop crop={crop} onChange={(c) => setCrop(c)}>
-              <img
-                ref={imgRef}
-                src={imageSrc}
-                alt="Crop Me"
-                style={{ width: `${imgZoom * 100}%`, display: 'block' }}
-              />
-            </ReactCrop>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => { setOpen(false); setImageSrc(null); setCrop(undefined); }} color="secondary">
-            Cancel
-          </Button>
-          <Button
-            onClick={handleImageCropComplete}
-            color="primary"
-            variant="contained"
-            disabled={isExtractButtonDisabled}
-          >
-            Extract Text
-          </Button>
-        </DialogActions>
-      </Dialog>
+    {/* ✅ Scrollable image area */}
+    <Box
+      sx={{
+        overflow: 'auto',          // ✅ allow scrollbars to appear
+        whiteSpace: 'nowrap',      // ✅ prevent wrapping, critical for horizontal scroll
+        width: '100%',
+        textAlign: 'center',
+      }}
+    >
+      {imageSrc && (
+        <ReactCrop
+  crop={crop}
+  onChange={(c) => setCrop(c)}
+  style={{
+    display: 'inline-block',
+    width: 'auto',
+    height: 'auto',
+    maxWidth: 'none',
+    maxHeight: 'none',
+    overflow: 'visible',
+  }}
+>
+
+          <img
+            ref={imgRef}
+            src={imageSrc}
+            alt="Crop Me"
+            style={{
+              width: `${imgZoom * 100}%`,
+              height: 'auto',
+              display: 'inline-block',
+              transform: `rotate(${imgRotation}deg)`,
+              transformOrigin: 'center',
+            }}
+          />
+        </ReactCrop>
+      )}
+    </Box>
+  </DialogContent>
+
+  <DialogActions>
+    <Button
+      onClick={() => {
+        setOpen(false);
+        setImageSrc(null);
+        setCrop(undefined);
+      }}
+      color="secondary"
+    >
+      Cancel
+    </Button>
+    <Button
+      onClick={handleImageCropComplete}
+      color="primary"
+      variant="contained"
+      disabled={isExtractButtonDisabled}
+    >
+      Extract Text
+    </Button>
+  </DialogActions>
+</Dialog>
+
 
       {/* Dialog for PDF Cropping */}
       <Dialog open={pdfDialogOpen} onClose={() => { setPdfDialogOpen(false); setPdfSrc(null); setCrop(undefined); }} maxWidth="md" fullWidth>
@@ -615,53 +677,63 @@ useEffect(() => {
             </Typography>
           )}
         </DialogTitle>
-        <DialogContent dividers>
-          {/* Controls: Page Navigation + Zoom + Rotation */}
-          <Box sx={{ display: "flex", justifyContent: "center", gap: 2, mb: 2, flexWrap: "wrap" }}>
-            <Button disabled={pageNumber <= 1} onClick={() => setPageNumber((p) => p - 1)}>PREVIOUS</Button>
-            <Typography variant="body1" sx={{ alignSelf: "center" }}>Page {pageNumber} of {numPages}</Typography>
-            <Button disabled={pageNumber >= numPages} onClick={() => setPageNumber((p) => p + 1)}>NEXT</Button>
-            <Button startIcon={<ZoomOutIcon />} onClick={() => setPdfScale((s) => Math.max(0.5, +(s - 0.1).toFixed(2)))}>ZOOM OUT</Button>
-            <Button startIcon={<ZoomInIcon />} onClick={() => setPdfScale((s) => Math.min(3, +(s + 0.1).toFixed(2)))}>ZOOM IN</Button>
-            <Button startIcon={<RotateLeftIcon />} onClick={() => setPdfRotation((r) => (r + 270) % 360)}>ROTATE -90°</Button>
-            <Button startIcon={<RotateRightIcon />} onClick={() => setPdfRotation((r) => (r + 90) % 360)}>ROTATE +90°</Button>
-            <Button startIcon={<RestartAltIcon />} onClick={() => { setPdfScale(1.2); setPdfRotation(0); }}>RESET</Button>
-          </Box>
+        <DialogContent
+  dividers
+  sx={{
+    overflowX: 'auto',   // ✅ enable horizontal scrolling
+    overflowY: 'auto',   // ✅ vertical scrolling
+    display: 'block',    // ❗ prevent flex shrinking
+    maxHeight: '80vh',
+    maxWidth: '90vw',    // optional, ensures scrollbars appear when needed
+    p: 2,
+  }}
+>
+  {/* Controls */}
+  <Box sx={{ display: "flex", justifyContent: "center", gap: 2, mb: 2, flexWrap: "wrap" }}>
+    <Button disabled={pageNumber <= 1} onClick={() => setPageNumber((p) => p - 1)}>PREVIOUS</Button>
+    <Typography variant="body1" sx={{ alignSelf: "center" }}>
+      Page {pageNumber} of {numPages}
+    </Typography>
+    <Button disabled={pageNumber >= numPages} onClick={() => setPageNumber((p) => p + 1)}>NEXT</Button>
+    <Button startIcon={<ZoomOutIcon />} onClick={() => setPdfScale((s) => Math.max(0.5, +(s - 0.1).toFixed(2)))}>ZOOM OUT</Button>
+    <Button startIcon={<ZoomInIcon />} onClick={() => setPdfScale((s) => Math.min(3, +(s + 0.1).toFixed(2)))}>ZOOM IN</Button>
+    <Button startIcon={<RotateLeftIcon />} onClick={() => setPdfRotation((r) => (r + 270) % 360)}>ROTATE -90°</Button>
+    <Button startIcon={<RotateRightIcon />} onClick={() => setPdfRotation((r) => (r + 90) % 360)}>ROTATE +90°</Button>
+    <Button startIcon={<RestartAltIcon />} onClick={() => { setPdfScale(1.2); setPdfRotation(0); }}>RESET</Button>
+  </Box>
+
+  {/* PDF View Area */}
+  <Box
+    sx={{
+      width: 'fit-content',   // ✅ let content define width
+      overflow: 'visible',    // ensure the canvas can overflow
+    }}
+  >
+    <ReactCrop crop={crop} onChange={(c) => setCrop(c)}>
+      <Box sx={{ display: 'inline-block' }}>
+        {pdfSrc && (
+          <Document
+            file={pdfSrc}
+            onLoadSuccess={onDocumentLoadSuccess}
+            onLoadError={onDocumentLoadError}
+          >
+            <Page
+              pageNumber={pageNumber}
+              renderTextLayer={false}
+              renderAnnotationLayer={false}
+              onRenderSuccess={onPageRenderSuccess}
+              scale={pdfScale}
+              rotate={pdfRotation}
+              canvasRef={(el) => { pageRef.current = el; }}
+            />
+          </Document>
+        )}
+      </Box>
+    </ReactCrop>
+  </Box>
+</DialogContent>
 
 
-          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-            <Box sx={{ mb: 2 }}>
-              <Button disabled={pageNumber <= 1} onClick={() => setPageNumber((prev) => prev - 1)}>
-                Previous Page
-              </Button>
-              <Typography component="span" sx={{ mx: 2 }}>
-                {' '}Page {pageNumber} of {numPages}{' '}
-              </Typography>
-              <Button disabled={pageNumber >= numPages} onClick={() => setPageNumber((prev) => prev + 1)}>
-                Next Page
-              </Button>
-            </Box>
-            <ReactCrop crop={crop} onChange={(c) => setCrop(c)}>
-              <Box>
-                {pdfSrc && (
-                  <Document file={pdfSrc} onLoadSuccess={onDocumentLoadSuccess} onLoadError={onDocumentLoadError}>
-                    <Page
-                      pageNumber={pageNumber}
-                      renderTextLayer={false}
-                      renderAnnotationLayer={false}
-                      onRenderSuccess={onPageRenderSuccess}
-                      scale={pdfScale}
-                      rotate={pdfRotation}
-                      canvasRef={(el) => {
-                        pageRef.current = el;
-                      }}
-                    />
-                  </Document>
-                )}
-              </Box>
-            </ReactCrop>
-          </Box>
-        </DialogContent>
         <DialogActions>
           <Button onClick={() => { setPdfDialogOpen(false); setPdfSrc(null); setCrop(undefined); }} color="secondary">
             Cancel

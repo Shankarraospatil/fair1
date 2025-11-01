@@ -399,8 +399,15 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
 <Dialog
   open={openImageDialog}
   onClose={() => setOpenImageDialog(false)}
-  maxWidth="md"
   fullWidth
+  maxWidth="xl"  // ✅ wider viewport for zoomed image
+  PaperProps={{
+    sx: {
+      overflow: "visible",  // ✅ allow content overflow
+      maxHeight: "90vh",
+      maxWidth: "95vw",
+    },
+  }}
 >
   <DialogTitle sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
     Crop Image for OCR
@@ -413,24 +420,10 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
         gap: "8px",
       }}
     >
-      <Button
-        variant="text"
-        onClick={() => rotateCurrentImage(-90)}
-      >
-        Rotate -90°
-      </Button>
-      <Button
-        variant="text"
-        onClick={() => rotateCurrentImage(90)}
-      >
-        Rotate +90°
-      </Button>
-      <Button variant="text" onClick={() => setZoom((z) => z + 0.2)}>
-        Zoom In +
-      </Button>
-      <Button variant="text" onClick={() => setZoom((z) => Math.max(0.5, z - 0.2))}>
-        Zoom Out -
-      </Button>
+      <Button variant="text" onClick={() => rotateCurrentImage(-90)}>Rotate -90°</Button>
+      <Button variant="text" onClick={() => rotateCurrentImage(90)}>Rotate +90°</Button>
+      <Button variant="text" onClick={() => setZoom((z) => z + 0.2)}>Zoom In +</Button>
+      <Button variant="text" onClick={() => setZoom((z) => Math.max(0.5, z - 0.2))}>Zoom Out −</Button>
       <Button
         color="primary"
         variant="text"
@@ -445,20 +438,50 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
     </div>
   </DialogTitle>
 
-  <DialogContent dividers>
+  <DialogContent
+    dividers
+    sx={{
+      overflow: "auto",      // ✅ both scroll directions
+      display: "block",      // ❗ fixes flex clipping
+      maxHeight: "80vh",
+      maxWidth: "90vw",
+      p: 2,
+    }}
+  >
     {imageSrc && (
-      <ReactCrop crop={crop} onChange={(c) => setCrop(c)}>
-        <img
-          ref={imgRef}
-          src={imageSrc}
-          alt="Crop me"
+      <Box
+        sx={{
+          overflow: "auto",        // ✅ container scrollbars
+          whiteSpace: "nowrap",    // ✅ horizontal scroll
+          textAlign: "center",
+        }}
+      >
+        <ReactCrop
+          crop={crop}
+          onChange={(c) => setCrop(c)}
           style={{
-            maxWidth: "100%",
-            transform: `scale(${zoom})`,
-            transformOrigin: "center",
+            display: "inline-block",
+            width: "auto",
+            height: "auto",
+            maxWidth: "none",
+            maxHeight: "none",
+            overflow: "visible",
           }}
-        />
-      </ReactCrop>
+        >
+          <img
+            ref={imgRef}
+            src={imageSrc}
+            alt="Crop me"
+            style={{
+              width: `${zoom * 100}%`,
+              height: "auto",
+              display: "inline-block",
+              transform: `rotate(${imageRotation}deg)`,
+              transformOrigin: "center",
+            }}
+          />
+        </ReactCrop>
+      </Box>
     )}
   </DialogContent>
 
@@ -470,11 +493,19 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
   </DialogActions>
 </Dialog>
 
+
      <Dialog
   open={openPdfDialog}
   onClose={() => setOpenPdfDialog(false)}
-  maxWidth="md"
   fullWidth
+  maxWidth="xl"
+  PaperProps={{
+    sx: {
+      overflow: "visible",
+      maxHeight: "90vh",
+      maxWidth: "95vw",
+    },
+  }}
 >
   <DialogTitle sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
     Crop PDF for OCR
@@ -491,14 +522,12 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
         Previous
       </Button>
       <Typography component="span">
-        Page {pageNumber} {numPages ? `of ${numPages}` : ""}
+        Page {pageNumber}{numPages ? ` of ${numPages}` : ""}
       </Typography>
       <Button
         disabled={numPages && pageNumber >= numPages}
         onClick={() =>
-          setPageNumber((p) =>
-            numPages ? Math.min(numPages, p + 1) : p + 1
-          )
+          setPageNumber((p) => (numPages ? Math.min(numPages, p + 1) : p + 1))
         }
       >
         Next
@@ -542,29 +571,50 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
     </div>
   </DialogTitle>
 
-  <DialogContent dividers>
+  <DialogContent
+    dividers
+    sx={{
+      overflow: "auto",
+      display: "block",
+      maxHeight: "80vh",
+      maxWidth: "90vw",
+      p: 2,
+    }}
+  >
     {pdfSrc && (
-      <ReactCrop crop={crop} onChange={(c) => setCrop(c)}>
-        <div style={{ display: "inline-block" }}>
-          <Document
-            file={pdfSrc}
-            onLoadSuccess={onDocumentLoadSuccess}
-            onLoadError={onDocumentLoadError}
-          >
+      <Box
+        sx={{
+          overflow: "auto",
+          whiteSpace: "nowrap",
+          textAlign: "center",
+        }}
+      >
+        <ReactCrop
+          crop={crop}
+          onChange={(c) => setCrop(c)}
+          style={{
+            display: "inline-block",
+            width: "auto",
+            height: "auto",
+            maxWidth: "none",
+            maxHeight: "none",
+            overflow: "visible",
+          }}
+        >
+          <Document file={pdfSrc} onLoadSuccess={onDocumentLoadSuccess}>
             <Page
-              pageNumber={pageNumber}
-              scale={zoom}
-              renderTextLayer={false}
-              renderAnnotationLayer={false}
-              rotate={pdfRotation}
-              onRenderSuccess={onPageRenderSuccess}
-              canvasRef={(canvas) => {
-                pageCanvasRef.current = canvas;
-              }}
-            />
+  pageNumber={pageNumber}
+  renderTextLayer={false}
+  renderAnnotationLayer={false}
+  scale={zoom}
+  rotate={pdfRotation}
+  canvasRef={pageCanvasRef}   // ✅ attaches the actual rendered canvas
+  onRenderSuccess={onPageRenderSuccess}
+/>
+
           </Document>
-        </div>
-      </ReactCrop>
+        </ReactCrop>
+      </Box>
     )}
   </DialogContent>
 
@@ -575,6 +625,7 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
     </Button>
   </DialogActions>
 </Dialog>
+
 
 
       <Dialog open={!!error} onClose={() => setError(null)}>

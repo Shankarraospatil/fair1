@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Document, Page, pdfjs } from 'react-pdf';
+import { Chip } from "@mui/material";
 import {
-  Box, Typography, Table, TableBody, TableCell, TableContainer,
+  Box,Stack,  Typography, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, Paper, TextField, IconButton, Button,
   MenuItem, Select, InputAdornment, Dialog, DialogTitle,
   DialogContent, DialogActions, CircularProgress,
@@ -24,9 +25,24 @@ import { saveAs } from 'file-saver';
 import axios from 'axios';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { TablePagination } from '@mui/material';
+// Add these two
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 
 // ---- Helpers: numeric + tolerance acceptance -------------------
-const EPS = 1e-9;
+
+
+// ============================================================
+// ðŸ”§ Global constants (must be declared before any usage)
+// ============================================================
+var API_BASE =
+  (typeof process !== "undefined" && process.env && process.env.REACT_APP_API_BASE) ||
+  (typeof window !== "undefined" && window.API_BASE) ||
+  "http://127.0.0.1:5000";
+
+var EPS = 1e-6; // small numeric tolerance constant
+// ============================================================
+
 
 function toNum(v) {
   if (v === "" || v == null) return null;
@@ -165,6 +181,11 @@ const getSeriesBase = (feat) => {
   const m = String(feat).trim().match(/^(\d+)/);
   return m ? m[1] : "";
 };
+const normalizeProgramId = (val) => {
+  const m = String(val ?? "").match(/\d+/);
+  return m ? m[0] : "";
+};
+
 
 // Extract a numeric value from any "Actual" text (first number only)
 const numberFromValue = (val) => {
@@ -214,6 +235,8 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
   const [pdfScale, setPdfScale] = useState(1.2);
   const [pdfRotation, setPdfRotation] = useState(0);
   const [openDialog, setOpenDialog] = useState(false);
+  const [cmmProgramMap, setCmmProgramMap] = useState({});
+
   
 
 
@@ -254,15 +277,15 @@ if (allowSnapshot) {
     recognition.lang = 'en-US';
     recognition.onresult = (ev) => {
       const processed = processSpokenText(ev.results[0][0].transcript || '');
-// ✅ Append voice result
+// âœ… Append voice result
 if (allowSnapshot) {
-  // GD&T field → keep both text & snapshot
+  // GD&T field â†’ keep both text & snapshot
   setField(name, {
     ...(typeof formData === "object" ? formData : { snapshot: null }),
     text: ((typeof formData === "object" ? formData.text : formData) || "") + " " + processed
   });
 } else {
-  // Normal fields → just plain text
+  // Normal fields â†’ just plain text
   setField(name, (formData || "") + " " + processed);
 }
 
@@ -310,7 +333,7 @@ if (allowSnapshot) {
     } else {
       setError('Unsupported file type. Please select an image or PDF.');
     }
-      // ✅ Important: reset file input so same file can be re-selected
+      // âœ… Important: reset file input so same file can be re-selected
   e.target.value = "";
   };
 
@@ -377,13 +400,13 @@ if (allowSnapshot) {
       const response = await axios.post('http://127.0.0.1:5000/api/ocr-image', requestFormData);
       const extractedText = (response.data.extracted_text || '').trim();
     if (allowSnapshot) {
-  // GD&T field → keep both text & snapshot
+  // GD&T field â†’ keep both text & snapshot
   setField(name, {
     ...(typeof formData === "object" ? formData : { snapshot: null }),
     text: ((typeof formData === "object" ? formData.text : formData) || "") + " " + extractedText
   });
 } else {
-  // Normal fields → just plain text
+  // Normal fields â†’ just plain text
   setField(name, (formData || "") + " " + extractedText);
 }
 
@@ -458,13 +481,13 @@ const finalCanvas = imgRotation ? rotateCanvas(cropCanvas, imgRotation) : cropCa
       const response = await axios.post('http://127.0.0.1:5000/api/ocr-image', requestFormData);
       const extractedText = (response.data.extracted_text || '').trim();
       if (allowSnapshot) {
-  // GD&T field → keep both text & snapshot
+  // GD&T field â†’ keep both text & snapshot
   setField(name, {
     ...(typeof formData === "object" ? formData : { snapshot: null }),
     text: ((typeof formData === "object" ? formData.text : formData) || "") + " " + extractedText
   });
 } else {
-  // Normal fields → just plain text
+  // Normal fields â†’ just plain text
   setField(name, (formData || "") + " " + extractedText);
 }
 
@@ -516,13 +539,13 @@ const handlePdfSnapshot = async () => {
   const snapshotUrl = croppedCanvas.toDataURL("image/png");
 
   if (allowSnapshot) {
-    // ✅ Special handling for GD&T
+    // âœ… Special handling for GD&T
     setField(name, {
       ...(typeof formData === "object" ? formData : { text: formData || "" }),
       snapshot: snapshotUrl
     });
   } else {
-    // ✅ Other fields keep old behavior
+    // âœ… Other fields keep old behavior
     setField(name, snapshotUrl);
   }
 
@@ -595,8 +618,8 @@ return (
           <Box sx={{ display: "flex", justifyContent: "center", gap: 2, mb: 2, flexWrap: "wrap" }}>
             <Button startIcon={<ZoomOutIcon />} onClick={() => setImgZoom((z) => Math.max(0.5, +(z - 0.1).toFixed(2)))}>ZOOM OUT</Button>
             <Button startIcon={<ZoomInIcon />} onClick={() => setImgZoom((z) => Math.min(3, +(z + 0.1).toFixed(2)))}>ZOOM IN</Button>
-            <Button startIcon={<RotateLeftIcon />} onClick={() => setImgRotation((r) => (r + 270) % 360)}>ROTATE -90°</Button>
-            <Button startIcon={<RotateRightIcon />} onClick={() => setImgRotation((r) => (r + 90) % 360)}>ROTATE +90°</Button>
+            <Button startIcon={<RotateLeftIcon />} onClick={() => setImgRotation((r) => (r + 270) % 360)}>ROTATE -90Â°</Button>
+            <Button startIcon={<RotateRightIcon />} onClick={() => setImgRotation((r) => (r + 90) % 360)}>ROTATE +90Â°</Button>
             <Button startIcon={<RestartAltIcon />} onClick={() => { setImgZoom(1); setImgRotation(0); }}>RESET</Button>
           </Box>
           {imageSrc && (
@@ -654,8 +677,8 @@ return (
       <Button startIcon={<ZoomInIcon />} onClick={() => setPdfScale((s) => Math.min(3, +(s + 0.1).toFixed(2)))}>ZOOM IN</Button>
 
       {/* Rotate controls */}
-      <Button startIcon={<RotateLeftIcon />} onClick={() => setPdfRotation((r) => (r + 270) % 360)}>ROTATE -90°</Button>
-      <Button startIcon={<RotateRightIcon />} onClick={() => setPdfRotation((r) => (r + 90) % 360)}>ROTATE +90°</Button>
+      <Button startIcon={<RotateLeftIcon />} onClick={() => setPdfRotation((r) => (r + 270) % 360)}>ROTATE -90Â°</Button>
+      <Button startIcon={<RotateRightIcon />} onClick={() => setPdfRotation((r) => (r + 90) % 360)}>ROTATE +90Â°</Button>
 
       {/* Reset */}
       <Button startIcon={<RestartAltIcon />} onClick={() => { setPdfScale(1.2); setPdfRotation(0); }}>RESET</Button>
@@ -730,18 +753,25 @@ return (
 // ---- Main Form3 component ----
 export default function Form3SetupScreen() {
   const [rows, setRows] = useState([{ id: 1 }]);
-  // ⬇️ Add this at the top with your other states
+  // â¬‡ï¸ Add this at the top with your other states
 const [ipsFile, setIpsFile] = useState(null);
 const [ipsLoading, setIpsLoading] = useState(false);
 // ---- CMM state (ADD) ----
 const [cmmMap, setCmmMap] = useState({}); // { normalizedFeatureNo: "actualValue" }
 const [cmmFile, setCmmFile] = useState(null);
+const [cmmFiles, setCmmFiles] = useState([]); // â† new: all picked files
+const fileKey = (f) => `${f.name}|${f.size}|${f.lastModified}`;
 const [cmmLoading, setCmmLoading] = useState(false);
 const [cmmRangeMap, setCmmRangeMap] = useState({});
+const [manualFiles, setManualFiles] = useState([]);
+const [manualSheetLoading, setManualSheetLoading] = useState(false);
 const handleSubmit = () => {
   // TODO: replace with real submit logic (API call, etc.)
   alert("Form 3 submitted.");
   };
+const [cmmProgramMap, setCmmProgramMap] = useState({});
+
+
 
 
   const [resultsValue, setResultsValue] = useState({});
@@ -755,6 +785,283 @@ const handleSubmit = () => {
   
   // === Series min/max coloring (lives in the parent) ===
 const [seriesExtrema, setSeriesExtrema] = useState({});
+
+// --- BEGIN: add inside Form3SetupScreen component ---
+
+// ... State definitions (rows, values, resultsValue, etc.)
+
+// --- BEGIN: Robust Row Management Logic (REPLACE ANY OLD addRow/deleteRow) ---
+
+/**
+ * Helper to safely re-index state keys when a row is added (+1) or deleted (-1).
+ * @param {object} prevState - The previous state object (e.g., values, resultsValue).
+ * @param {number} startRowIndex - The 0-based index where the change occurs.
+ * @param {number} shiftAmount - +1 for addition, -1 for deletion.
+ * @param {boolean} isRowKeyOnly - True if keys are just the row index, false for composite keys (e.g., 'cell-bubble-2').
+ * @returns {object} The new state object with re-indexed keys.
+ */
+/**
+ * Safely shifts row-related keys when a row is inserted or deleted.
+ * Supports both "field-2" and "cell-2-1" style keys.
+ */
+const shiftRowState = (prevState, startRowIndex, shiftAmount, isRowKeyOnly = false) => {
+  const nextState = {};
+
+  for (const key in prevState) {
+    const val = prevState[key];
+
+    // --- 1. Keys that are purely numeric (used in resultsValue, etc.)
+    if (isRowKeyOnly) {
+      const idx = parseInt(key, 10);
+      if (!isNaN(idx)) {
+        if (idx < startRowIndex) {
+          nextState[idx] = val;
+        } else if (idx >= startRowIndex) {
+          if (shiftAmount === -1 && idx === startRowIndex) continue; // delete row
+          nextState[idx + shiftAmount] = val;
+        }
+      } else {
+        nextState[key] = val;
+      }
+      continue;
+    }
+
+    // --- 2. Keys like "cell-2-1" (with row index in middle)
+    const cellMatch = key.match(/^(\D+)-(\d+)-(\d+)$/);
+    if (cellMatch) {
+      const [_, prefix, rowIndexStr, colIndexStr] = cellMatch;
+      const rowIndex = parseInt(rowIndexStr, 10);
+
+      if (rowIndex < startRowIndex) {
+        nextState[key] = val;
+      } else if (rowIndex >= startRowIndex) {
+        if (shiftAmount === -1 && rowIndex === startRowIndex) continue;
+        const newKey = `${prefix}-${rowIndex + shiftAmount}-${colIndexStr}`;
+        nextState[newKey] = val;
+      }
+      continue;
+    }
+
+    // --- 3. Keys like "field-2" or "req-desc-3"
+    const parts = key.match(/^(.*?)-(\d+)$/);
+    if (parts && !key.startsWith('top-')) {
+      const prefix = parts[1];
+      const idx = parseInt(parts[2], 10);
+
+      if (idx < startRowIndex) {
+        nextState[key] = val;
+      } else if (idx >= startRowIndex) {
+        if (shiftAmount === -1 && idx === startRowIndex) continue;
+        nextState[`${prefix}-${idx + shiftAmount}`] = val;
+      }
+    } else {
+      // --- 4. Keep all other keys (top-row, metadata, etc.)
+      nextState[key] = val;
+    }
+  }
+
+  return nextState;
+};
+
+
+// Core function to add a row at a specific index
+const addRow = useCallback((insertIndex) => {
+  setRows(prevRows => {
+    const newRowId = Math.max(0, ...prevRows.map(r => r.id)) + 1; // Find a unique ID
+    const newRow = { id: newRowId };
+    
+    const newRows = [
+      ...prevRows.slice(0, insertIndex),
+      newRow,
+      ...prevRows.slice(insertIndex)
+    ];
+    return newRows;
+  });
+
+  // Re-index all dependent state objects by +1 shift
+  setValues(prev => shiftRowState(prev, insertIndex, 1));
+  setResultsValue(prev => shiftRowState(prev, insertIndex, 1, true));
+  setSecondaryResults(prev => shiftRowState(prev, insertIndex, 1, true));
+  setExtraField(prev => shiftRowState(prev, insertIndex, 1, true));
+}, []);
+
+// Functions called by the icons
+const addRowAbove = useCallback((trueRowIndex) => addRow(trueRowIndex), [addRow]);
+const addRowBelow = useCallback((trueRowIndex) => addRow(trueRowIndex + 1), [addRow]);
+
+// Deletes the row at the given index and shifts state by -1
+const deleteRow = useCallback((deleteIndex) => {
+  if (rows.length === 1) {
+    alert("Cannot delete the last row.");
+    return;
+  }
+  setRows(prevRows => prevRows.filter((_, i) => i !== deleteIndex));
+  
+  // Re-index all dependent state objects by -1 shift
+  setValues(prev => shiftRowState(prev, deleteIndex, -1));
+  setResultsValue(prev => shiftRowState(prev, deleteIndex, -1, true));
+  setSecondaryResults(prev => shiftRowState(prev, deleteIndex, -1, true));
+  setExtraField(prev => shiftRowState(prev, deleteIndex, -1, true));
+}, [rows.length]); 
+
+// --- END: Robust Row Management Logic ---
+
+// ... rest of your Form3SetupScreen component functions
+
+// optional: define EPS if itâ€™s not already in your file
+  // 👇 add these two lines
+  const valuesRef = useRef(values);
+  useEffect(() => { valuesRef.current = values; }, [values]);
+
+
+// Helper to normalize balloon/feature numbers
+const __normalizeFeatureNo = (s) => {
+  if (!s) return "";
+  const cleaned = String(s)
+    .replace(/[^0-9-]/g, "")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  return cleaned
+    .split("-")
+    .map(seg => (seg.replace(/^0+(?=\d)/, "") || "0"))
+    .join("-");
+};
+
+// Handle Manual Inspection upload
+// Manual Inspection Sheet upload handler (with file chip UI)
+const handleUploadManualSheets = async (eOrFiles) => {
+  try {
+    const files =
+      (eOrFiles?.target?.files && Array.from(eOrFiles.target.files)) ||
+      (eOrFiles && Array.from(eOrFiles)) ||
+      [];
+    if (!files.length) return;
+
+    // Store selected files for chip display
+    setManualFiles(files);
+
+    const fd = new FormData();
+    files.forEach(f => fd.append("files", f, f.name));
+
+    setManualSheetLoading(true);
+
+    const res = await fetch(`${API_BASE}/api/parse-manual-inspection`, {
+      method: "POST",
+      body: fd,
+    });
+    const payload = await res.json();
+    if (!res.ok) throw new Error(payload?.error || "manual sheet parse failed");
+
+    const autoMap    = payload?.auto_pass_features || {};
+    const toolingMap = payload?.auto_tooling || {}; // NEW: featureKey -> instrument/gauge text
+
+    // Build map: featureKey -> [rowIdx...]
+    const featureToRows = new Map();
+    const uniq = (rows || []).map((_, i) => i);
+
+    for (const idx of uniq) {
+      const raw =
+        values?.[`cell-bubble-${idx}`] ??
+        values?.[`cell-char-${idx}`] ??
+        values?.[`Feature #-${idx}`] ??
+        values?.[`feature-${idx}`] ??
+        "";
+      const key = __normalizeFeatureNo(raw);
+      if (!key) continue;
+
+      if (!featureToRows.has(key)) featureToRows.set(key, []);
+      featureToRows.get(key).push(idx);
+
+      const digitsOnly = key.replace(/\D+/g, "");
+      if (digitsOnly && digitsOnly !== key) {
+        if (!featureToRows.has(digitsOnly)) featureToRows.set(digitsOnly, []);
+        featureToRows.get(digitsOnly).push(idx);
+      }
+    }
+
+    // Collect matches (by normalized feature key)
+    const hits = [];
+    Object.keys(autoMap).forEach(k => {
+      const found = featureToRows.get(k);
+      if (found && found.length) hits.push({ k, rows: found });
+    });
+
+    if (!hits.length) {
+      console.log("Manual sheet: no Attribute/Pass matches.");
+      if (eOrFiles?.target) eOrFiles.target.value = "";
+      setManualSheetLoading(false);
+      return;
+    }
+
+    // Auto-select Attribute + Pass
+    setResultsValue(prev => {
+      const next = { ...prev };
+      hits.forEach(h => h.rows.forEach(r => { next[r] = "Attribute"; }));
+      return next;
+    });
+    setSecondaryResults(prev => {
+      const next = { ...prev };
+      hits.forEach(h => h.rows.forEach(r => { next[r] = "Pass"; }));
+      return next;
+    });
+
+    // ---- Fill Field 10: Designed / Qualified Tooling ----
+    // Try to detect the exact key your values object uses for that cell.
+    const pickToolingKey = (rowIdx) => {
+      // 1) Search existing keys for this row that look like tooling/instrument/gauge
+      const rowKeys = Object.keys(values || {}).filter(k =>
+        k.startsWith(`${rowIdx}-`) || k.endsWith(`-${rowIdx}`)
+      );
+      const hit = rowKeys.find(k => /tool|qualif|instrument|gauge/i.test(k));
+      if (hit) return [hit];
+
+      // 2) Common fallback shapes used in this project
+      return [
+        `cell-${rowIdx}-5`,                         // common: column index 5 = Field 10
+        `${rowIdx}-10.Designed / Qualified Tooling`,
+        `10.Designed / Qualified Tooling-${rowIdx}`,
+      ];
+    };
+
+    if (toolingMap && Object.keys(toolingMap).length) {
+      const toolingPatch = {};
+      hits.forEach(h => {
+        const txt = toolingMap[h.k];
+        if (!txt) return;
+        h.rows.forEach(r => {
+          const candidates = pickToolingKey(r);
+          candidates.forEach(keyName => {
+            // only write if empty/unset to avoid clobbering user edits
+            const already = values?.[keyName];
+            if (!already || String(already).trim() === "") {
+              toolingPatch[keyName] = txt;
+            }
+          });
+        });
+      });
+
+      if (Object.keys(toolingPatch).length) {
+        setValues(prev => ({ ...prev, ...toolingPatch }));
+      }
+    }
+    // ------------------------------------------------------
+
+    console.log(`Manual sheet: auto-marked ${hits.length} features and filled tooling where available.`);
+    if (eOrFiles?.target) eOrFiles.target.value = "";
+  } catch (err) {
+    console.error(err);
+    alert(err?.message || "Manual inspection upload failed");
+  } finally {
+    // Stop loading spinner
+    setManualSheetLoading(false);
+  }
+};
+
+
+
+// --- END: add inside Form3SetupScreen component ---
+
+
  
 
 const getFeatureRawForRow = useCallback(
@@ -818,7 +1125,7 @@ useEffect(() => {
       if (arr[i] < min) min = arr[i];
       if (arr[i] > max) max = arr[i];
     }
-    if (min === max) continue;              // all identical values → no highlight
+    if (min === max) continue;              // all identical values â†’ no highlight
     ext[base] = { min, max };
   }
   setSeriesExtrema(ext);
@@ -844,11 +1151,11 @@ const getRequirementsForRow = useCallback((rowIndex) => {
       };
 
     case "unilateral upper":
-      // absolute ≤ threshold
+      // absolute â‰¤ threshold
       return { toleranceType: "unilateral upper", upper: values[`req-upper-${rowIndex}`] };
 
     case "unilateral lower":
-      // absolute ≥ threshold
+      // absolute â‰¥ threshold
       return { toleranceType: "unilateral lower", lower: values[`req-lower-${rowIndex}`] };
 
     case "basic dimension":
@@ -867,7 +1174,7 @@ const getRequirementsForRow = useCallback((rowIndex) => {
 }, [values]);
 
 // % deviation from the relevant bound when OUT OF RANGE.
-// Returns a number (0..∞) or null if we can't compute.
+// Returns a number (0..âˆž) or null if we can't compute.
 function deviationPercentFromBound(x, model) {
   if (!model || x == null) return null;
 
@@ -972,32 +1279,38 @@ if (!ext || ext.min === ext.max || (ext.count != null && ext.count < 2)) {
   ]
 );
 
+// put this near your other useCallback helpers (same place you have getSeriesStyleForRow)
 const getAttributeStyleForRow = useCallback((rowIndex) => {
-  if (resultsValue?.[rowIndex] !== "Attribute") return {};
+  // Only color when this row is Attribute
+  if ((resultsValue?.[rowIndex] ?? "") !== "Attribute") return {};
 
   const raw = (secondaryResults?.[rowIndex] ?? "")
     .toString()
     .trim()
     .toLowerCase();
 
-  const isFail =
-    raw === "fail" ||
-    raw === "failed" ||
-    raw === "ng" ||
-    raw === "no" ||
-    raw === "not ok" ||
-    raw === "nok";
+  const isPass = raw === "pass" || raw === "ok";
+  const isFail = raw === "fail" || raw === "not ok" || raw === "nok" || raw === "ng";
 
-  // Style the root of the Select directly (works for MUI Select)
-  return isFail
-    ? {
-        backgroundColor: "#F87171",
-        color: "#fff",
-        fontWeight: 600,
-        ".MuiOutlinedInput-notchedOutline": { borderColor: "#e11d48" },
-      }
-    : {};
+  if (!isPass && !isFail) return {};
+
+  // Color ONLY the selectâ€™s inner content + outline (not the root/container)
+  return {
+    backgroundColor: "unset", // important: do NOT color the root
+    "& .MuiSelect-select": {
+      backgroundColor: isPass ? "#c8e6c9" : "#ffcdd2", // green/red chip
+      color: isFail ? "#b00020" : undefined,
+      fontWeight: 600,
+    },
+    "& .MuiOutlinedInput-notchedOutline": {
+      borderColor: isPass ? "#2e7d32" : "#b00020",
+    },
+  };
 }, [resultsValue, secondaryResults]);
+
+
+
+
 
 
 
@@ -1011,6 +1324,7 @@ const displayedRows = rows.slice(
 //const trueRowIndex = page * rowsPerPage + rowIndex;
   // ---- auto-scroll refs/hooks ----
 const rowsEndRef = useRef(null);
+const cmmInputRef = useRef(null);
 
 useEffect(() => {
   if (rowsEndRef.current) {
@@ -1049,7 +1363,7 @@ useEffect(() => {
       sessionStorage.setItem("form3Top", JSON.stringify(fromForm2));
     } catch (e) {}
 
-    // 🚩 Corrected Logic starts here
+    // ðŸš© Corrected Logic starts here
     let restoredValues = {};
     if (fullSavedObj) {
       // Restore all values from a full save
@@ -1061,7 +1375,7 @@ useEffect(() => {
         "top-3": fromForm2.fairIdentifier,
       };
       
-      // ✅ Count rows from the saved data and update the `rows` state
+      // âœ… Count rows from the saved data and update the `rows` state
       let maxRowIndex = -1;
       Object.keys(fullSavedObj).forEach(key => {
         // Find keys that match the table cells, e.g., 'cell-0-1', 'cell-1-5', etc.
@@ -1080,7 +1394,7 @@ useEffect(() => {
         setRows(newRows);
       }
       
-      // ✅ Also restore the `resultsValue` and `secondaryResults`
+      // âœ… Also restore the `resultsValue` and `secondaryResults`
       const savedResultsValue = JSON.parse(sessionStorage.getItem("resultsValue") || "{}");
       const savedSecondaryResults = JSON.parse(sessionStorage.getItem("secondaryResults") || "{}");
       const savedExtraField = JSON.parse(sessionStorage.getItem("extraField") || "{}");
@@ -1149,41 +1463,6 @@ useEffect(() => {
 };
 
 
-
-
-  const addRow = () => setRows(prev => [...prev, { id: prev.length + 1 }]);
- 
-  const deleteRow = (rowIndex) => {
-       setRows(prev => prev.filter((_, i) => i !== rowIndex));
-      setValues(prev => {
-         const updated = { ...prev };
-         Object.keys(updated).forEach(key => {
-           if (key.startsWith(`cell-${rowIndex}-`)) {
-             delete updated[key];
-           }
-         });
-         return updated;
-       });
-       setResultsValue(prev => {
-         const updated = { ...prev };
-         delete updated[rowIndex];
-         return updated;
-       });
-       setSecondaryResults(prev => {
-         const updated = { ...prev };
-         delete updated[rowIndex];
-         return updated;
-       });
-       setExtraField(prev => {
-         const updated = { ...prev };
-         Object.keys(updated).forEach(key => {
-           if (key.startsWith(`${rowIndex}-`)) {
-             delete updated[key];
-           }
-         });
-         return updated;
-       });
-     };
  // ---- Results change with auto-fill for Variable (REPLACE) ----
 const handleResultsChange = (rowIndex, value) => {
   setResultsValue(prev => ({ ...prev, [rowIndex]: value }));
@@ -1210,175 +1489,369 @@ const handleResultsChange = (rowIndex, value) => {
   const handleCellChange = (name, value) => {
     setValues(prev => ({ ...prev, [name]: value }));
   };
+  // Turn "(105.0,3385.0)" -> "(105,3385)" and "3385.0" -> "3385"
+const normalizeCombinedId = (s) => {
+  const str = String(s || "").trim();
+  // If it's a tuple "(prog,op)"
+  const m = str.match(/^\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)$/);
+  if (m) {
+    const prog = m[1].replace(/\.0+$/, "");
+    const op   = m[2].replace(/\.0+$/, "");
+    return `(${prog},${op})`;
+  }
+  // Otherwise, strip trailing .0 from any lone number(s)
+  return str.replace(/\b(\d+)\.0+\b/g, "$1");
+};
+
 
   const handleIpsUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-  
-    setIpsFile(file);
-    setIpsLoading(true);
-  
+  const file = e.target.files?.[0];
+  if (!file) return;
+
+  // ✅ reset per upload
+  window.__featureProgramMap = {};
+  window.__featureMetaMap = {};
+
+  setIpsFile(file);
+  setIpsLoading(true);
+
+  try {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const response = await fetch("http://127.0.0.1:5000/api/extract-text", {
+      method: "POST",
+      body: formData,
+    });
+
+    // Collect parsed items here regardless of mode (JSON or stream)
+    const items = [];
+
+    // ---- Prefer simple JSON if available
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-  
-      const response = await fetch("http://127.0.0.1:5000/api/extract-text-stream", {
-        method: "POST",
-        body: formData,
-      });
-  
+      const data = await response.clone().json();
+
+      if (Array.isArray(data.extracted_data)) {
+        items.push(...data.extracted_data);
+      } else if (typeof data.extracted_text === "string") {
+        // PDF fallback text only — you can show this somewhere
+        console.warn("Only extracted_text received (no structured rows).");
+        // e.g. showToast("No structured rows found in IPS; showing raw text.");
+        // You could store it: setRawText(data.extracted_text);
+        setIpsLoading(false);
+        return;
+      } else {
+        console.warn("Unexpected JSON payload shape:", data);
+      }
+    } catch {
+      // ---- Fallback: attempt stream parsing (useful if you later call /api/extract-text-stream)
       if (!response.body) throw new Error("No response body");
-  
+
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
       let firstBatch = true;
-  
-      const newRows = [];
-      const newValues = {};
-  
+
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-  
+
         buffer += decoder.decode(value, { stream: true });
-  
-        // parse complete JSON objects as they arrive
+
+        // peel complete objects
         const parts = buffer.split(/}\s*,\s*/);
         for (let i = 0; i < parts.length - 1; i++) {
-          const chunk = (i === 0 && firstBatch ? parts[i].replace(/^\{"extracted_data":\[/, "") : parts[i]) + "}";
+          const chunk =
+            (i === 0 && firstBatch
+              ? parts[i].replace(/^\{"extracted_data":\[/, "")
+              : parts[i]) + "}";
+
           firstBatch = false;
           try {
             const item = JSON.parse(chunk);
-            const idx = newRows.length;
-            newRows.push({ id: idx + 1 });
-            newValues[`cell-char-${idx}`] = item.operation || "";
-            newValues[`cell-bubble-${idx}`] = item.feature_no || "";
-            newValues[`cell-${idx}-1`] = item.drawing_ref || "";
-            newValues[`req-desc-${idx}`] = item.description || "";
-  
-            // update UI incrementally
-            setRows([...newRows]);
-            setValues(prev => ({ ...prev, ...newValues }));
+            items.push(item);
           } catch {
             // incomplete JSON fragment; wait for more data
           }
         }
-  
-        buffer = parts[parts.length - 1]; // leftover for next loop
+
+        buffer = parts[parts.length - 1];
       }
-    } catch (err) {
-      console.error("Streaming upload failed", err);
-    } finally {
-      setIpsLoading(false);
     }
-  };
-  // ---- Upload + parse CMM (ADD) ----
-const handleCmmUpload = async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
 
-  setCmmFile(file);
-  setCmmLoading(true);
-  try {
-    const fd = new FormData();
-    fd.append("file", file);
-    const res = await fetch("http://127.0.0.1:5000/api/parse-cmm", {
-      method: "POST",
-      body: fd,
+    // === Consolidate by base feature ===
+    const featureProgramMap = window.__featureProgramMap;
+    const featureMetaMap = window.__featureMetaMap;
+
+    for (const item of items) {
+      // ✅ base feature is the numeric prefix of feature_no
+      const rawFeature = String(item.feature_no || "").trim();
+      const baseFeatureMatch = rawFeature.match(/^(\d+)/);
+      const base = baseFeatureMatch ? baseFeatureMatch[1] : "";
+      if (!base) continue;
+
+      // init maps once
+      if (!featureProgramMap[base]) featureProgramMap[base] = new Set();
+      if (!featureMetaMap[base]) featureMetaMap[base] = { ref: new Set(), descSet: new Set(), instSet: new Set() };
+
+      // ✅ backend already returns "(PID,OP)" or "" for IPS; just use it
+      const combinedRaw = String(item.cmm_program_id || "").trim();
+      const combined = normalizeCombinedId(combinedRaw);
+      if (combined) featureProgramMap[base].add(combined);
+
+
+      // merge refs and descs
+      if (item.drawing_ref) featureMetaMap[base].ref.add(item.drawing_ref);
+      if (item.description) featureMetaMap[base].descSet.add(item.description);
+      if (item.special_instructions) featureMetaMap[base].instSet.add(item.special_instructions);
+    }
+
+    // === Build final rows/values once ===
+    const groupedValues = {};
+    const bases = Object.keys(featureProgramMap).sort((a, b) => Number(a) - Number(b));
+    const newRows = bases.map((_, i) => ({ id: i + 1 }));
+
+    bases.forEach((base, idx) => {
+      const progSet = featureProgramMap[base] || new Set();
+      // optional: normalizeProgramId if you have it; otherwise join directly
+      const combined = Array.from(progSet).join(", ");
+
+      groupedValues[`cell-bubble-${idx}`] = base;
+      groupedValues[`cell-cmm-program-id-${idx}`] = combined;
+
+      const meta = featureMetaMap[base] || { ref: new Set(), descSet: new Set(), instSet: new Set() };
+      groupedValues[`cell-${idx}-1`] = Array.from(meta.ref).join(", ");
+      // pick first non-empty description deterministically
+      groupedValues[`req-desc-${idx}`] = Array.from(meta.descSet)[0] || "";
+
+      const commentsParts = [];
+      const descriptions = Array.from(meta.descSet);
+      const instructions = Array.from(meta.instSet);
+      if (descriptions.length > 1) {
+        commentsParts.push(...descriptions.slice(1));
+    }
+    // Add ALL special instructions
+    if (instructions.length) {
+        commentsParts.push(...instructions);
+    }
+    groupedValues[`cell-${idx}-7`] = commentsParts.join("\n");
+
+      // leave Char No. empty for manual entry
+    groupedValues[`cell-char-${idx}`] = "";
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error || "Failed to parse CMM report");
-    setCmmMap(Object.fromEntries(
-  Object.entries(data.feature_actual_map || {}).map(([k, v]) => [k, pickFirstActual(v)])
-));
 
-// ✅ make sure to also reset and store the range map
-setCmmRangeMap(data.feature_range_map || {});
-
-// NEW: auto-mark rows that appear in the CMM as "Variable" + prefill their values
-//      BUT skip any feature numbers the CMM labeled "Refer Only"
-const fa = data.feature_actual_map || {};
-const fr = data.feature_range_map || {};
-const skipKeys = new Set((data.refer_only_keys || []).map(k => String(k))); // <-- from backend
-
-// Build list of row indices from current form fields
-const rowIndices = Array.from(
-  new Set(
-    Object.keys(values || {})
-      .map(k => {
-        const m = k.match(/^cell-(?:bubble|char)-(\d+)$/);
-        return m ? Number(m[1]) : null;
-      })
-      .filter(i => i !== null)
-  )
-);
-
-// 1) Mark rows as "Variable" when in CMM, but UNDO for Refer Only
-setResultsValue(prev => {
-  const next = { ...prev };
-  for (const i of rowIndices) {
-    const featureRaw =
-      values[`cell-bubble-${i}`] || values[`cell-char-${i}`] || "";
-    const key = normalizeFeatureNo(featureRaw);
-    if (!key) continue;
-
-    if (skipKeys.has(key)) {
-      // ⛔ Ensure we remove any prior "Variable" state for Refer Only rows
-      if (next[i] === "Variable") delete next[i];
-      continue;
-    }
-
-    if (fa[key] != null || fr[key] != null) {
-      next[i] = "Variable";
-    }
-  }
-  return next;
-});
-
-// 2) Prefill textbox (range or first actual), but CLEAR for Refer Only
-setSecondaryResults(prev => {
-  const next = { ...prev };
-  for (const i of rowIndices) {
-    const featureRaw =
-      values[`cell-bubble-${i}`] || values[`cell-char-${i}`] || "";
-    const key = normalizeFeatureNo(featureRaw);
-    if (!key) continue;
-
-    if (skipKeys.has(key)) {
-      delete next[i]; // remove any prior filled value
-      continue;
-    }
-
-    const rng = fr[key];
-    if (rng && rng.min != null && rng.max != null && rng.min !== rng.max) {
-      next[i] = `${rng.min} - ${rng.max}`;
-    } else if (fa[key] != null) {
-      next[i] = pickFirstActual(fa[key]);
-    }
-  }
-  return next;
-});
-
-
-
-
-
-
-
-
-
+    setRows(newRows);
+    setValues((prev) => ({ ...prev, ...groupedValues }));
   } catch (err) {
-    console.error("CMM upload failed:", err);
-    alert(err.message || "Failed to parse CMM report.");
+    console.error("IPS upload failed", err);
+    // showToast(err.message || "Upload failed");
   } finally {
-    setCmmLoading(false);
-    // allow re-select of same file
-    if (e?.target) e.target.value = "";
+    setIpsLoading(false);
   }
 };
 
   
+
+// 💾 Add this new state near your other useStates (top of Form3SetupScreen)
+const [cmmFileOriginMap, setCmmFileOriginMap] = useState({});
+const cmmFileOriginMapRef = useRef({});
+useEffect(() => {
+  cmmFileOriginMapRef.current = cmmFileOriginMap;
+}, [cmmFileOriginMap]);
+
+// 🧠 Updated CMM upload handler
+const handleCmmUpload = async (e) => {
+  const picked = Array.from(e?.target?.files ?? []);
+  if (!picked.length) return;
+
+  const fileKey = (f) => `${f.name}-${f.size}-${f.lastModified}`;
+
+  const safeNormalizeKey = (k) => {
+    const s = String(k || "").trim();
+    const m = s.match(/^\(\s*(\d+)\s*,\s*(\d{3,6})\s*\)$/);
+    return m ? `(${m[1]},${m[2]})` : s;
+  };
+
+  const parseProgramIdList = (cellValue) => {
+    const s = String(cellValue || "");
+    const tuples = s.match(/\(\s*\d+\s*,\s*\d{3,6}\s*\)/g) || [];
+    const remainder = s.replace(/\(\s*\d+\s*,\s*\d{3,6}\s*\)/g, " ");
+    const plains = remainder.match(/\b\d+\b/g) || [];
+    const cleanTuples = tuples
+      .map((t) => {
+        const m = t.match(/\(\s*(\d+)\s*,\s*(\d{3,6})\s*\)/);
+        return m ? `(${m[1]},${m[2]})` : null;
+      })
+      .filter(Boolean);
+    return cleanTuples.length ? cleanTuples : plains;
+  };
+
+  const parseNumbers = (s) => {
+    const m = String(s ?? "").match(/-?\d+(?:\.\d+)?/g);
+    return m ? m.map(Number).filter((x) => !Number.isNaN(x)) : [];
+  };
+
+  // show file names (dedupe)
+  setCmmFiles((prev) => {
+    const seen = new Set(prev.map(fileKey));
+    const deduped = picked.filter((f) => !seen.has(fileKey(f)));
+    return [...prev, ...deduped];
+  });
+
+  setCmmLoading(true);
+  try {
+    const accProgramActualMap = {};
+    const uploadedOps = new Set();
+
+    for (const file of picked) {
+      const fd = new FormData();
+      fd.append("file", file);
+
+      const res = await fetch("http://127.0.0.1:5000/api/parse-cmm", {
+        method: "POST",
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Failed to parse ${file.name}`);
+
+      const mapRaw = data.program_actual_map || {};
+      for (const [k, v] of Object.entries(mapRaw)) {
+        const kk = safeNormalizeKey(k);
+        accProgramActualMap[kk] = v;
+
+        const m = kk.match(/^\(\d+,\s*(\d{3,6})\)$/);
+        if (m) uploadedOps.add(m[1]);
+      }
+    }
+
+    const currentValues = valuesRef.current || {};
+    const rowIndices = Array.from(
+      new Set(
+        Object.keys(currentValues)
+          .map((k) => (k.match(/^cell-(?:bubble|char|cmm-program-id)-(\d+)$/) || [])[1])
+          .filter(Boolean)
+          .map(Number)
+      )
+    );
+
+    const newDropdowns = {};
+    const newResults = {};
+    const toolingPatch = {}; // 👈 to store file name updates
+
+    for (const i of rowIndices) {
+      const programCell = currentValues[`cell-cmm-program-id-${i}`];
+      if (!programCell) continue;
+
+      const ids = parseProgramIdList(programCell);
+      const tupleOps = ids.map((id) => {
+        const mm = String(id).match(/^\(\s*\d+\s*,\s*(\d{3,6})\s*\)$/);
+        return mm ? mm[1] : null;
+      });
+
+      const actuals = ids.map((id) =>
+        Number.parseFloat(accProgramActualMap[safeNormalizeKey(id)])
+      );
+
+      newDropdowns[i] = "Variable";
+
+      let updatedFromThisFile = false;
+
+      if (ids.length === 1) {
+        const val = actuals[0];
+        if (!Number.isNaN(val)) {
+          newResults[i] = val.toFixed(3);
+          updatedFromThisFile = true;
+        } else if (secondaryResults?.[i] != null) {
+          newResults[i] = secondaryResults[i];
+        }
+      } else if (ids.length === 2) {
+        const prevStr = secondaryResults?.[i] ?? "";
+        const prevLines = String(prevStr).split(/\r?\n/);
+        const lines = [null, null];
+
+        for (let pos = 0; pos < 2; pos++) {
+          const op = tupleOps[pos];
+          const val = actuals[pos];
+          const hasNew = op && uploadedOps.has(op) && !Number.isNaN(val);
+
+          if (hasNew) {
+            lines[pos] = val.toFixed(3);
+            updatedFromThisFile = true;
+          } else {
+            lines[pos] = prevLines[pos] ?? "";
+          }
+        }
+
+        newResults[i] = lines.join("\n");
+      } else {
+        const freshVals = ids
+          .map((id) => Number.parseFloat(accProgramActualMap[safeNormalizeKey(id)]))
+          .filter((v) => !Number.isNaN(v));
+
+        if (freshVals.length === 0) {
+          if (secondaryResults?.[i] != null) newResults[i] = secondaryResults[i];
+          continue;
+        }
+
+        const newMin = Math.min(...freshVals);
+        const newMax = Math.max(...freshVals);
+        const prevStr = secondaryResults?.[i] ?? "";
+        const nums = parseNumbers(prevStr);
+        let mergedMin = newMin;
+        let mergedMax = newMax;
+
+        if (nums.length >= 2) {
+          const prevMin = Math.min(...nums);
+          const prevMax = Math.max(...nums);
+          mergedMin = Math.min(prevMin, newMin);
+          mergedMax = Math.max(prevMax, newMax);
+        } else if (nums.length === 1) {
+          const prev = nums[0];
+          mergedMin = Math.min(prev, newMin);
+          mergedMax = Math.max(prev, newMax);
+        }
+
+        newResults[i] = `${mergedMin.toFixed(3)}\n${mergedMax.toFixed(3)}`;
+        updatedFromThisFile = true;
+      }
+
+      // 👇 Fill Designed / Qualified Tooling column only if updated
+      if (updatedFromThisFile) {
+        const toolingKey = `cell-${i}-5`; // Adjust if your tooling column index differs
+        const currentVal = currentValues[toolingKey];
+        if (!currentVal || String(currentVal).trim() === "") {
+          toolingPatch[toolingKey] = picked[picked.length - 1].name;
+        }
+      }
+    }
+
+    // Apply updates
+    setResultsValue((prev) => {
+      const merged = { ...prev };
+      for (const [iStr, v] of Object.entries(newDropdowns)) {
+        if (!merged[iStr]) merged[iStr] = v;
+      }
+      return merged;
+    });
+
+    setSecondaryResults((prev) => ({ ...prev, ...newResults }));
+
+    // ✅ Update tooling cells with file names
+    if (Object.keys(toolingPatch).length) {
+      setValues((prev) => ({ ...prev, ...toolingPatch }));
+    }
+
+  } catch (err) {
+    console.error("❌ Error parsing CMM:", err);
+    alert(err.message || "Error processing CMM file");
+  } finally {
+    setCmmLoading(false);
+    if (e?.target) e.target.value = "";
+  }
+};
+
+
+
   
 const handlePdfExport = () => {
     
@@ -1386,7 +1859,7 @@ const handlePdfExport = () => {
   // 1. HELPER FUNCTIONS (COPIED FROM Form3SetupScreen.js)
   // =========================================================================
   
-  const EPS = 1e-9;
+  
   const EPS_LOCAL = 1e-9;
   
   function toNum(v) {
@@ -2147,81 +2620,145 @@ const generateExcel = () => {
         Form 3: Characteristic Accountability, Verification and Compatibility Evaluation
       </Typography>
       
-      <Box mb={3}>
+{/* ---- Upload IPS ---- */}
+<Box mb={3}>
   <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
     Upload IPS
   </Typography>
-  <Box sx={{
-display: "flex",
-alignItems: "center",
-gap: 1.5,
-flexWrap: "wrap",
-}}></Box>
-  <Button
-    variant="outlined"
-    component="label"
-    disabled={ipsLoading}
-    
-  >
-    {ipsLoading ? "Processing..." : "Upload IPS"}
-    <input type="file" hidden onChange={handleIpsUpload} accept=".pdf,.jpg,.jpeg,.png,.xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
-  </Button>
-  {/* Filename sits directly below (or beside on wide screens) the IPS button */}
-{ipsFile && (
-<Typography
-variant="body2"
-sx={{ color: "primary.main", textDecoration: "underline", cursor: "pointer" }}
-onClick={() => window.open(URL.createObjectURL(ipsFile), "_blank")}
->
-{ipsFile.name}
-</Typography>
-)}
+
+  <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+    <Button variant="outlined" component="label" disabled={ipsLoading}>
+      {ipsLoading ? "Processing..." : "Upload IPS"}
+      <input
+        type="file"
+        hidden
+        onChange={handleIpsUpload}
+        accept=".pdf,.jpg,.jpeg,.png,.xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      />
+    </Button>
+
+    {/* Filename sits directly beside the IPS button (or below on wrap) */}
+    {ipsFile && (
+      <Typography
+        variant="body2"
+        sx={{ color: "primary.main", textDecoration: "underline", cursor: "pointer" }}
+        onClick={() => window.open(URL.createObjectURL(ipsFile), "_blank")}
+      >
+        {ipsFile.name}
+      </Typography>
+    )}
+  </Box>
 </Box>
-{/* ---- Upload CMM (ADD) ---- */}
+
+
 <Box mb={3}>
   <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
     Upload CMM Report
   </Typography>
-  <Box sx={{
-display: "flex",
-alignItems: "center",
-gap: 1.5,
-flexWrap: "wrap",
-}}></Box>
-  <Button
-    variant="outlined"
-    component="label"
-    disabled={cmmLoading}
-    
-  >
-    {cmmLoading ? "Processing..." : "Upload CMM"}
-    <input
-      type="file"
-      hidden
-      onChange={handleCmmUpload}
-      accept=".xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    />
-  </Button>
 
-  {cmmFile && (
-    <Box mt={1}>
-      <Typography
-        variant="body2"
-        sx={{ color: "primary.main", textDecoration: "underline", cursor: "pointer" }}
-        onClick={() => window.open(URL.createObjectURL(cmmFile), "_blank")}
-      >
-        {cmmFile.name}
+  <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+    <Button variant="outlined" component="label" disabled={cmmLoading}>
+      {cmmLoading ? "Processing..." : "Upload CMM (you can pick multiple)"}
+      <input
+  type="file"
+  hidden
+  multiple
+  onChange={handleCmmUpload}
+  onClick={(ev) => (ev.target.value = null)}
+  accept=".xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+/>
+
+    </Button>
+
+    {/* Optional count beside the button */}
+    {cmmFiles.length > 0 && (
+      <Typography variant="body2">
+        {cmmFiles.length} file{cmmFiles.length > 1 ? "s" : ""} added
       </Typography>
+    )}
+  </Box>
+
+  {/* Show ALL picked files instead of only last one */}
+  {cmmFiles.length > 0 && (
+    <Box mt={1} sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+      {cmmFiles.map((f) => (
+        <Chip
+          key={fileKey(f)}
+          label={f.name}
+          variant="outlined"
+          onClick={() => window.open(URL.createObjectURL(f), "_blank")}
+          onDelete={() =>
+            setCmmFiles((prev) =>
+              prev.filter((x) => fileKey(x) !== fileKey(f))
+            )
+          }
+        />
+      ))}
     </Box>
   )}
 </Box>
 
+{/* ===== Manual Inspection Upload (add directly below the CMM block) ===== */}
+<Box mb={3}>
+  <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+    Upload Manual Inspection Sheet
+  </Typography>
+
+  <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+    <Button
+      variant="outlined"
+      component="label"
+      disabled={manualSheetLoading}
+    >
+      {manualSheetLoading ? "Processing..." : "Upload Manual Inspection Sheet"}
+      <input
+        type="file"
+        hidden
+        multiple
+        accept=".xls,.xlsx"
+        onChange={(e) => e.target.files && handleUploadManualSheets(e.target.files)}
+      />
+    </Button>
+
+    {manualFiles.length > 0 && (
+      <Typography variant="body2">
+        {manualFiles.length} file{manualFiles.length > 1 ? "s" : ""} added
+      </Typography>
+    )}
+  </Box>
+
+  {manualFiles.length > 0 && (
+    <Box mt={1} sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+      {manualFiles.map((f) => (
+        <Chip
+          key={f.name}
+          label={f.name}
+          variant="outlined"
+          onClick={() => window.open(URL.createObjectURL(f), "_blank")}
+          onDelete={() =>
+            setManualFiles((prev) => prev.filter((x) => x.name !== f.name))
+          }
+        />
+      ))}
+    </Box>
+  )}
+</Box>
+<Dialog open={manualSheetLoading}>
+  <DialogContent sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+    <CircularProgress />
+    <Typography>Parsing Manual Inspection Sheet...</Typography>
+  </DialogContent>
+</Dialog>
+
+
+
 <Dialog open={cmmLoading}>
-  <DialogContent sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+  <DialogContent sx={{ display: "flex", alignItems: "center", gap: 2 }}>
     <CircularProgress />
     <Typography>Parsing CMM report...</Typography>
   </DialogContent>
 </Dialog>
+
 
 
 
@@ -2250,13 +2787,20 @@ flexWrap: "wrap",
 
       <TableContainer component={Paper} sx={{ backgroundColor: 'white', overflowX: 'auto' }}>
         <Table sx={{ tableLayout: 'auto' }}>
-        <TableHead>
+<TableHead>
   <TableRow>
     {[
-      '5.Char. No.', '6.Reference Location', '7.Characteristic Designator',
-      '8.Requirement', '9.Results', '10.Designed / Qualified Tooling',
-      '11.Nonconformance Number', '12.Additional Data / Comments'
+      '5.Char. No.', 
+      '6.Reference Location', 
+      '7.Characteristic Designator',
+      '8.Requirement', 
+      '9.Results', 
+      '10.Designed / Qualified Tooling',
+      '11.Nonconformance Number', 
+      '12.Additional Data / Comments',
+      '13.CMM Program ID' // âœ… new header added here
     ].map((header, i) => {
+      // --- existing logic unchanged ---
       if (header === '8.Requirement') {
         return (
           <TableCell
@@ -2285,8 +2829,8 @@ flexWrap: "wrap",
               color: 'black',
               fontWeight: 'bold',
               border: '1px solid #ddd',
-              width: "250px",    // ✅ wider than default
-              minWidth: "70px", // ✅ ensures space even on smaller screens
+              width: "250px",
+              minWidth: "70px",
               textAlign: "center"
             }}
           >
@@ -2296,6 +2840,7 @@ flexWrap: "wrap",
           </TableCell>
         );
       }
+
       if (header === '6.Reference Location') {
         return (
           <TableCell
@@ -2304,8 +2849,8 @@ flexWrap: "wrap",
               color: 'black',
               fontWeight: 'bold',
               border: '1px solid #ddd',
-              width: "250px",    // ✅ wider than default
-              minWidth: "100px", // ✅ ensures space even on smaller screens
+              width: "250px",
+              minWidth: "100px",
               textAlign: "center"
             }}
           >
@@ -2315,10 +2860,12 @@ flexWrap: "wrap",
           </TableCell>
         );
       }
+
       if (
         header === '10.Designed / Qualified Tooling' ||
         header === '11.Nonconformance Number' ||
-        header === '12.Additional Data / Comments'
+        header === '12.Additional Data / Comments' ||
+        header === '13.CMM Program ID' // âœ… include in this group for consistent styling
       ) {
         return (
           <TableCell
@@ -2327,8 +2874,8 @@ flexWrap: "wrap",
               color: 'black',
               fontWeight: 'bold',
               border: '1px solid #ddd',
-              width: "100px",   // ✅ you can tweak
-              minWidth: "85px", // ✅ ensures readability
+              width: "150px",
+              minWidth: "120px",
               textAlign: "center"
             }}
           >
@@ -2338,7 +2885,7 @@ flexWrap: "wrap",
           </TableCell>
         );
       }
-      
+
       return (
         <TableCell
           key={i}
@@ -2349,8 +2896,8 @@ flexWrap: "wrap",
       );
     })}
   </TableRow>
-
 </TableHead>
+
 
 
 <TableBody>
@@ -2389,11 +2936,13 @@ flexWrap: "wrap",
                       ...prev,
                       [`${trueRowIndex}-2`]: e.target.value
                     }))}
-                    sx={{
-                      color: 'black',
-                      '.MuiOutlinedInput-notchedOutline': { borderColor: 'lightgray' },
-                      '.MuiSvgIcon-root': { color: 'black' }
-                    }}
+                     sx={{
+   
+   color: 'black',
+   '.MuiOutlinedInput-notchedOutline': { borderColor: 'lightgray' },
+   '.MuiSvgIcon-root': { color: 'black' }
+ }}
+
                   >
                     {['Minor', 'Note', 'Significant', 'Critical'].map(opt => (
                       <MenuItem key={opt} value={opt}>{opt}</MenuItem>
@@ -2595,13 +3144,13 @@ flexWrap: "wrap",
                     {mainDropdown}
                     <FormControl fullWidth size="small" sx={{ mt: 1 }}>
                        <InputLabel id={`attribute-label-${trueRowIndex}`}>Pass/Fail</InputLabel>
-                        <Select
+                       <Select
   labelId={`attribute-label-${trueRowIndex}`}
   value={secondaryResults[trueRowIndex] || ''}
   onChange={(e) => handleSecondaryResultsChange(trueRowIndex, e.target.value)}
   label="Pass/Fail"
   sx={{
-    ...getAttributeStyleForRow(trueRowIndex),
+    ...getAttributeStyleForRow(trueRowIndex),   // âœ… spread, no leading dot
     color: 'black',
     '.MuiOutlinedInput-notchedOutline': { borderColor: 'lightgray' },
     '.MuiSvgIcon-root': { color: 'black' }
@@ -2611,6 +3160,7 @@ flexWrap: "wrap",
   <MenuItem value="Fail">Fail</MenuItem>
 </Select>
 
+
                     </FormControl>
                   </Box>
                 );
@@ -2618,17 +3168,42 @@ flexWrap: "wrap",
                 return (
                   <Box>
                     {mainDropdown}
-                    <Box sx={{ mt: 1 }}>
-  <SmartTextField
-  label="Enter Value"
-  name={`secondary-result-${trueRowIndex}`}
-  formData={secondaryResults[trueRowIndex] || ""}
-  setField={(name, value) => handleSecondaryResultsChange(trueRowIndex, value)}
-  size="small"
-  sx={getSeriesStyleForRow(trueRowIndex)}
-/>
+                  
 
+<Box sx={{ mt: 1 }}>
+  {String(secondaryResults[trueRowIndex] ?? "").includes("\n") ? (
+    <Stack spacing={0.5}>
+      {String(secondaryResults[trueRowIndex] ?? "")
+        .split("\n")
+        .filter(Boolean)
+        .map((txt, idx) => (
+          <Box
+            key={idx}
+            sx={{
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: 1,
+              px: 1.25,
+              py: 0.5,
+              fontSize: 13,
+            }}
+          >
+            {txt}
+          </Box>
+        ))}
+    </Stack>
+  ) : (
+    <SmartTextField
+      label="Enter Value"
+      name={`secondary-result-${trueRowIndex}`}
+      formData={secondaryResults[trueRowIndex] || ""}
+      setField={(name, value) => handleSecondaryResultsChange(trueRowIndex, value)}
+      size="small"
+      sx={getSeriesStyleForRow(trueRowIndex)}
+    />
+  )}
 </Box>
+
 
                   </Box>
                 );
@@ -2653,18 +3228,52 @@ flexWrap: "wrap",
             </TableCell>
           );
         })}
-        <TableCell sx={{ border: '1px solid #ddd', textAlign: 'center' }}>
-          {/* Note: The addRow button should not be here, as it adds a new row to the *end* of the array, not the end of the page. It should be outside the table. */}
-          
-          {/* The delete button logic is correct with `trueRowIndex` */}
-          <IconButton onClick={() => deleteRow(trueRowIndex)} size="small" sx={{ color: 'red' }}>
-            <DeleteIcon />
-          </IconButton>
-        </TableCell>
+       {/* âœ… Add CMM Program ID column here â€” outside the map() */}
+<TableCell sx={{ border: '1px solid #ddd', textAlign: 'center' }}>
+  <SmartTextField
+    label="CMM Program ID"
+    name={`cell-cmm-program-id-${trueRowIndex}`}
+    formData={values[`cell-cmm-program-id-${trueRowIndex}`] || ""}
+    setField={(name, value) =>
+      setValues((prev) => ({ ...prev, [name]: value }))
+    }
+    sx={{ width: 160 }}
+  />
+</TableCell>
+
+{/* Existing delete button column */}
+<TableCell sx={{ border: '1px solid #ddd', textAlign: 'center', whiteSpace: 'nowrap', p: 0.5 }}>
+  <Stack direction="row" spacing={0.5} justifyContent="center" alignItems="center">
+    <IconButton
+      size="small"
+      title="Add row above"
+      onClick={() => addRowAbove(trueRowIndex)}
+      sx={{ color: 'success.main' }}
+    >
+      <ArrowUpwardIcon fontSize="inherit" />
+    </IconButton>
+    <IconButton
+      size="small"
+      title="Add row below"
+      onClick={() => addRowBelow(trueRowIndex)}
+      sx={{ color: 'success.main' }}
+    >
+      <ArrowDownwardIcon fontSize="inherit" />
+    </IconButton>
+    <IconButton
+      onClick={() => deleteRow(trueRowIndex)}
+      size="small"
+      title="Delete row"
+      sx={{ color: 'red' }}
+    >
+      <DeleteIcon />
+    </IconButton>
+  </Stack>
+</TableCell>
       </TableRow>
     );
   })}
-  <div ref={rowsEndRef} />
+ 
 </TableBody>
         </Table>
       </TableContainer>
@@ -2691,7 +3300,7 @@ flexWrap: "wrap",
   boxShadow: "0 1px 3px rgba(0,0,0,0.08)",
 }}>
   <Box sx={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 2 }}>
-    {/* Order: Save → Download → Download PDF → Submit → Go to Form 2 */}
+    {/* Order: Save â†’ Download â†’ Download PDF â†’ Submit â†’ Go to Form 2 */}
     <Button
       variant="contained"
       onClick={() => performAction("save")}
