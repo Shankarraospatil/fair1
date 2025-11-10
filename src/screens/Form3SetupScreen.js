@@ -29,6 +29,106 @@ import { TablePagination } from '@mui/material';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 
+// ---- Global Tolerance Helper Functions (FIXES NO-UNDEF ERROR) ----
+
+// Function to safely convert string/null to a number (allowing "0" to be 0)
+const safeParseFloat = (v) => {
+  const n = parseFloat(String(v).trim());
+  return isNaN(n) ? 0 : n; // Default to 0 if not a valid number
+};
+
+// Function implementing the user's tolerance rules
+const determineToleranceFields = (dimStr, lslStr, uslStr) => {
+  const dim = safeParseFloat(dimStr);
+  const lsl = safeParseFloat(lslStr);
+  const usl = safeParseFloat(uslStr);
+  
+  const result = {
+    toleranceType: "",
+    // Symmetrical
+    reqSymNom: "",
+    reqSymTol: "",
+    // Bilateral
+    reqBilatNom: "",
+    reqBilatHigh: "",
+    reqBilatLow: "",
+    // Unilateral
+    reqUpper: "",
+    reqLower: "",
+    // Basic
+    reqBasic: ""
+  };
+  
+  // All cases require Dimension > 0
+  if (dim <= 0) {
+      return result;
+  }
+
+  // Case 1: Symmetrical (Dimension > 0, LSL == USL, LSL > 0)
+  // Action: set Nominal to Dim, High/Low Tol to LSL value.
+  if (lsl > 0 && lsl === usl) {
+    result.toleranceType = "Symmetrical";
+    result.reqSymNom = dimStr;
+    // FIX: Use LSL string value directly for High/Low Tol
+    result.reqSymTol = lslStr; 
+    return result;
+  }
+  
+  // Case 2: Bilateral (Dimension > 0, LSL != USL, LSL/USL are not zero)
+  // Action: set Nominal to Dim, High Tol to (USL - Dim), Low Tol to (Dim - LSL).
+  if (lsl > 0 && usl > 0 && lsl !== usl) {
+    result.toleranceType = "Bilateral";
+    result.reqBilatNom = dimStr;
+    
+    const highTol = (usl - dim);
+    const lowTol = (dim - lsl);
+
+    result.reqBilatHigh = highTol.toFixed(3); 
+    result.reqBilatLow = lowTol.toFixed(3);
+    
+    return result;
+  }
+
+  // Case 3: Unilateral Lower (Dimension > 0, LSL > 0, USL == 0)
+  // Action: set Lower Specification to (Dimension - LSL).
+  if (lsl > 0 && usl === 0) {
+    result.toleranceType = "Unilateral Upper";
+    
+    // Rule: subtract dimension and LSL value and place it under the lower specification.
+    const upperSpec = (dim + usl);
+    result.reqUpper = upperSpec.toFixed(3);
+     
+    
+    return result;
+  }
+
+  // Case 4: Unilateral Upper (Dimension > 0, LSL == 0, USL > 0)
+  // Action: set Upper Specification to (Dimension + USL).
+  if (lsl === 0 && usl > 0) {
+    result.toleranceType = "Unilateral Lower";
+    
+    // Rule: add the dimension value and usl value and place under upper specification.
+    const lowerSpec = (dim - lsl);
+    result.reqLower = lowerSpec.toFixed(3);
+    
+    return result;
+  }
+  
+  // Case 5: Basic Dimension (Dimension > 0, LSL == 0, USL == 0)
+  // Action: set Basic Value to Dimension value.
+  if (lsl === 0 && usl === 0) {
+    result.toleranceType = "Basic Dimension";
+    result.reqBasic = dimStr;
+    return result;
+  }
+
+  return result;
+};
+
+
+// ---- End Global Tolerance Helper Functions ----
+
+
 // ---- Helpers: numeric + tolerance acceptance -------------------
 
 
@@ -238,8 +338,6 @@ const SmartTextField = React.memo(({ label, name, formData, setField, multiline,
   const [cmmProgramMap, setCmmProgramMap] = useState({});
 
   
-
-
 
   
   const isExtractButtonDisabled = !crop?.width || !crop?.height;
@@ -753,13 +851,13 @@ return (
 // ---- Main Form3 component ----
 export default function Form3SetupScreen() {
   const [rows, setRows] = useState([{ id: 1 }]);
-  // â¬‡ï¸ Add this at the top with your other states
+  // â¬‡ï¸  Add this at the top with your other states
 const [ipsFile, setIpsFile] = useState(null);
 const [ipsLoading, setIpsLoading] = useState(false);
 // ---- CMM state (ADD) ----
 const [cmmMap, setCmmMap] = useState({}); // { normalizedFeatureNo: "actualValue" }
 const [cmmFile, setCmmFile] = useState(null);
-const [cmmFiles, setCmmFiles] = useState([]); // â† new: all picked files
+const [cmmFiles, setCmmFiles] = useState([]); // â†  new: all picked files
 const fileKey = (f) => `${f.name}|${f.size}|${f.lastModified}`;
 const [cmmLoading, setCmmLoading] = useState(false);
 const [cmmRangeMap, setCmmRangeMap] = useState({});
@@ -915,17 +1013,34 @@ const deleteRow = useCallback((deleteIndex) => {
 
 
 // Helper to normalize balloon/feature numbers
-const __normalizeFeatureNo = (s) => {
-  if (!s) return "";
-  const cleaned = String(s)
-    .replace(/[^0-9-]/g, "")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-  return cleaned
-    .split("-")
-    .map(seg => (seg.replace(/^0+(?=\d)/, "") || "0"))
-    .join("-");
+const __normalizeFeatureNo = (s) =>
+  s ? String(s).replace(/[^0-9\-]/g, "").trim() : "";
+// Return only the first actual value when a cell contains multiple readings
+// Keep only the first actual value from a cell that has multiple readings
+// Parse the leading "series base" from a feature number, e.g. "44-5.2" -> "44"
+const getSeriesBase = (feat) => {
+  if (!feat) return "";
+  const m = String(feat).trim().match(/^(\d+)/);
+  return m ? m[1] : "";
 };
+// Return only the first actual value when a cell contains multiple readings
+// Keep only the first actual value from a cell that has multiple readings
+// Parse the leading "series base" from a feature number, e.g. "44-5.2" -> "44"
+const normalizeProgramId = (val) => {
+  const m = String(val ?? "").match(/\d+/);
+  return m ? m[0] : "";
+};
+
+
+// Extract a numeric value from any "Actual" text (first number only)
+const numberFromValue = (val) => {
+  if (val == null) return NaN;
+  const m = String(val).match(/[+-]?\d+(?:\.\d+)?/);
+  return m ? parseFloat(m[0]) : NaN;
+};
+
+// ... (existing helper functions) ...
+
 
 // Handle Manual Inspection upload
 // Manual Inspection Sheet upload handler (with file chip UI)
@@ -937,8 +1052,12 @@ const handleUploadManualSheets = async (eOrFiles) => {
       [];
     if (!files.length) return;
 
-    // Store selected files for chip display
-    setManualFiles(files);
+    // Accumulate files in the state (FIXED LOGIC to show all files)
+    setCmmFiles(prev => {
+      const existingKeys = new Set(prev.map(f => `${f.name}|${f.size}`));
+      const newFiles = files.filter(f => !existingKeys.has(`${f.name}|${f.size}`));
+      return [...prev, ...newFiles];
+    });
 
     const fd = new FormData();
     files.forEach(f => fd.append("files", f, f.name));
@@ -952,8 +1071,11 @@ const handleUploadManualSheets = async (eOrFiles) => {
     const payload = await res.json();
     if (!res.ok) throw new Error(payload?.error || "manual sheet parse failed");
 
+    // Retrieve all maps from the backend
     const autoMap    = payload?.auto_pass_features || {};
-    const toolingMap = payload?.auto_tooling || {}; // NEW: featureKey -> instrument/gauge text
+    const toolingMap = payload?.auto_tooling || {};
+    const actualsMap = payload?.auto_actuals || {};
+    const remarksMap = payload?.auto_remarks || {}; // Retrieved and defined here
 
     // Build map: featureKey -> [rowIdx...]
     const featureToRows = new Map();
@@ -1001,52 +1123,93 @@ const handleUploadManualSheets = async (eOrFiles) => {
     });
     setSecondaryResults(prev => {
       const next = { ...prev };
-      hits.forEach(h => h.rows.forEach(r => { next[r] = "Pass"; }));
+      hits.forEach(h => h.rows.forEach(r => { 
+        const actualVal = actualsMap[h.k];
+        next[r] = actualVal || "Pass";
+      }));
       return next;
     });
 
-    // ---- Fill Field 10: Designed / Qualified Tooling ----
-    // Try to detect the exact key your values object uses for that cell.
+    // --- PATCH CONSTRUCTION START ---
+
+    // 1. Tooling Patch (Field 10)
+    const toolingPatch = {};
     const pickToolingKey = (rowIdx) => {
-      // 1) Search existing keys for this row that look like tooling/instrument/gauge
       const rowKeys = Object.keys(values || {}).filter(k =>
         k.startsWith(`${rowIdx}-`) || k.endsWith(`-${rowIdx}`)
       );
       const hit = rowKeys.find(k => /tool|qualif|instrument|gauge/i.test(k));
       if (hit) return [hit];
-
-      // 2) Common fallback shapes used in this project
-      return [
-        `cell-${rowIdx}-5`,                         // common: column index 5 = Field 10
-        `${rowIdx}-10.Designed / Qualified Tooling`,
-        `10.Designed / Qualified Tooling-${rowIdx}`,
-      ];
+      return [ `cell-${rowIdx}-5` ];
     };
-
+    
     if (toolingMap && Object.keys(toolingMap).length) {
-      const toolingPatch = {};
       hits.forEach(h => {
         const txt = toolingMap[h.k];
         if (!txt) return;
         h.rows.forEach(r => {
           const candidates = pickToolingKey(r);
           candidates.forEach(keyName => {
-            // only write if empty/unset to avoid clobbering user edits
-            const already = values?.[keyName];
+            const already = valuesRef.current?.[keyName];
             if (!already || String(already).trim() === "") {
               toolingPatch[keyName] = txt;
             }
           });
         });
       });
-
-      if (Object.keys(toolingPatch).length) {
-        setValues(prev => ({ ...prev, ...toolingPatch }));
-      }
     }
-    // ------------------------------------------------------
 
-    console.log(`Manual sheet: auto-marked ${hits.length} features and filled tooling where available.`);
+    // 2. Comments/Remarks Patch (Field 12) – Robust NAN-safe version
+const commentsPatch = {};
+if (remarksMap && Object.keys(remarksMap).length) {
+  hits.forEach(h => {
+    const manualCommentRaw = remarksMap[h.k];
+    const manualComment = String(manualCommentRaw ?? "").trim();
+
+    // Skip empty, hyphen, NaN, or undefined-like values
+    if (
+      !manualComment ||
+      manualComment === "-" ||
+      manualComment.toLowerCase() === "nan" ||
+      manualComment.toLowerCase() === "undefined" ||
+      manualComment.toLowerCase() === "null"
+    ) {
+      return;
+    }
+
+    h.rows.forEach(r => {
+      const keyName = `cell-${r}-7`; // comment field
+      const existingRaw = valuesRef.current?.[keyName];
+      const existing = String(existingRaw ?? "").trim();
+
+      // Replace only if IPS comment is empty, "-", "NaN", or undefined
+      const shouldReplace =
+        !existing ||
+        existing === "-" ||
+        existing.toLowerCase() === "nan" ||
+        existing.toLowerCase() === "undefined" ||
+        existing.toLowerCase() === "null";
+
+      if (shouldReplace) {
+        commentsPatch[keyName] = manualComment;
+      }
+    });
+  });
+}
+
+
+    // --- PATCH CONSTRUCTION END ---
+    
+    // 3. Apply all updates (Tooling + Comments)
+    if (Object.keys(toolingPatch).length || Object.keys(commentsPatch).length) {
+        setValues(prev => ({ 
+            ...prev, 
+            ...toolingPatch, 
+            ...commentsPatch, 
+        }));
+    }
+
+    console.log(`Manual sheet: auto-marked ${hits.length} features and filled tooling/comments where available.`);
     if (eOrFiles?.target) eOrFiles.target.value = "";
   } catch (err) {
     console.error(err);
@@ -1464,7 +1627,7 @@ useEffect(() => {
 
 
  // ---- Results change with auto-fill for Variable (REPLACE) ----
-const handleResultsChange = (rowIndex, value) => {
+ const handleResultsChange = (rowIndex, value) => {
   setResultsValue(prev => ({ ...prev, [rowIndex]: value }));
 
   if (value === "Variable") {
@@ -1482,6 +1645,7 @@ const handleResultsChange = (rowIndex, value) => {
 };
 
 
+
   const handleSecondaryResultsChange = (rowIndex, value) => {
     setSecondaryResults(prev => ({ ...prev, [rowIndex]: value }));
   };
@@ -1496,7 +1660,7 @@ const normalizeCombinedId = (s) => {
   const m = str.match(/^\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)$/);
   if (m) {
     const prog = m[1].replace(/\.0+$/, "");
-    const op   = m[2].replace(/\.0+$/, "");
+    const op = m[2].replace(/\.0+$/, "");
     return `(${prog},${op})`;
   }
   // Otherwise, strip trailing .0 from any lone number(s)
@@ -1592,7 +1756,24 @@ const normalizeCombinedId = (s) => {
 
       // init maps once
       if (!featureProgramMap[base]) featureProgramMap[base] = new Set();
-      if (!featureMetaMap[base]) featureMetaMap[base] = { ref: new Set(), descSet: new Set(), instSet: new Set() };
+      if (!featureMetaMap[base]) featureMetaMap[base] = { 
+          ref: new Set(), 
+          descSet: new Set(), 
+          instSet: new Set(),
+          dimension: "", // ADDED
+          lsl: "",       // ADDED
+          usl: "",       // ADDED
+          unit: "",      // ADDED
+      };
+
+      // In case of duplicate features, keep the first non-empty value for the new fields.
+      const existingMeta = featureMetaMap[base];
+      
+      if (item.dimension && !existingMeta.dimension) existingMeta.dimension = item.dimension;
+      if (item.lsl && !existingMeta.lsl) existingMeta.lsl = item.lsl;
+      if (item.usl && !existingMeta.usl) existingMeta.usl = item.usl;
+      if (item.unit && !existingMeta.unit) existingMeta.unit = item.unit;
+
 
       // ✅ backend already returns "(PID,OP)" or "" for IPS; just use it
       const combinedRaw = String(item.cmm_program_id || "").trim();
@@ -1601,9 +1782,9 @@ const normalizeCombinedId = (s) => {
 
 
       // merge refs and descs
-      if (item.drawing_ref) featureMetaMap[base].ref.add(item.drawing_ref);
-      if (item.description) featureMetaMap[base].descSet.add(item.description);
-      if (item.special_instructions) featureMetaMap[base].instSet.add(item.special_instructions);
+      if (item.drawing_ref) existingMeta.ref.add(item.drawing_ref);
+      if (item.description) existingMeta.descSet.add(item.description);
+      if (item.special_instructions) existingMeta.instSet.add(item.special_instructions);
     }
 
     // === Build final rows/values once ===
@@ -1619,7 +1800,9 @@ const normalizeCombinedId = (s) => {
       groupedValues[`cell-bubble-${idx}`] = base;
       groupedValues[`cell-cmm-program-id-${idx}`] = combined;
 
-      const meta = featureMetaMap[base] || { ref: new Set(), descSet: new Set(), instSet: new Set() };
+      const meta = featureMetaMap[base];
+
+      // Existing IPS fields
       groupedValues[`cell-${idx}-1`] = Array.from(meta.ref).join(", ");
       // pick first non-empty description deterministically
       groupedValues[`req-desc-${idx}`] = Array.from(meta.descSet)[0] || "";
@@ -1634,10 +1817,48 @@ const normalizeCombinedId = (s) => {
     if (instructions.length) {
         commentsParts.push(...instructions);
     }
-    groupedValues[`cell-${idx}-7`] = commentsParts.join("\n");
+    groupedValues[`cell-${idx}-7`] = commentsParts.join("\\n");
 
       // leave Char No. empty for manual entry
     groupedValues[`cell-char-${idx}`] = "";
+
+      // === NEW: Map extracted values to the new placeholders ===
+      // 1. Map Geometric Zone data to its column
+      groupedValues[`req-gdt-dim-${idx}`] = meta.dimension;
+      groupedValues[`req-gdt-lsl-${idx}`] = meta.lsl;
+      groupedValues[`req-gdt-usl-${idx}`] = meta.usl;
+      
+      // Units field is already existing in the template, map to it.
+      groupedValues[`req-units-${idx}`] = meta.unit;
+      
+      // 2. DETERMINE TOLERANCE TYPE AND MAP TO REQUIREMENT SECTION (COLUMN 8)
+      const toleranceFields = determineToleranceFields(
+          meta.dimension,
+          meta.lsl,
+          meta.usl
+      );
+      
+      // Map Tolerance Type selection
+      groupedValues[`req-tol-${idx}`] = toleranceFields.toleranceType;
+      
+      // Map Tolerance specific fields (Symmetrical, Bilateral, Unilateral, Basic)
+      
+      // Symmetrical fields (used by Case 1)
+      groupedValues[`req-sym-nom-${idx}`] = toleranceFields.reqSymNom;
+      groupedValues[`req-sym-tol-${idx}`] = toleranceFields.reqSymTol;
+      
+      // Bilateral fields (used by Case 2)
+      groupedValues[`req-bilat-nom-${idx}`] = toleranceFields.reqBilatNom;
+      groupedValues[`req-bilat-high-${idx}`] = toleranceFields.reqBilatHigh;
+      groupedValues[`req-bilat-low-${idx}`] = toleranceFields.reqBilatLow;
+      
+      // Unilateral fields (Upper/Lower, used by Case 3 and Case 4)
+      groupedValues[`req-upper-${idx}`] = toleranceFields.reqUpper;
+      groupedValues[`req-lower-${idx}`] = toleranceFields.reqLower;
+      
+      // Basic dimension field (used by Case 5)
+      groupedValues[`req-basic-${idx}`] = toleranceFields.reqBasic;
+      
     });
 
     setRows(newRows);
@@ -1660,6 +1881,7 @@ useEffect(() => {
 }, [cmmFileOriginMap]);
 
 // 🧠 Updated CMM upload handler
+// 🧠 Updated CMM upload handler — only mark "Variable" when updatedFromThisFile is true
 const handleCmmUpload = async (e) => {
   const picked = Array.from(e?.target?.files ?? []);
   if (!picked.length) return;
@@ -1752,8 +1974,6 @@ const handleCmmUpload = async (e) => {
         Number.parseFloat(accProgramActualMap[safeNormalizeKey(id)])
       );
 
-      newDropdowns[i] = "Variable";
-
       let updatedFromThisFile = false;
 
       if (ids.length === 1) {
@@ -1815,8 +2035,11 @@ const handleCmmUpload = async (e) => {
         updatedFromThisFile = true;
       }
 
-      // 👇 Fill Designed / Qualified Tooling column only if updated
+      // 👇 Only mark dropdown as "Variable" if row was updated from this file
       if (updatedFromThisFile) {
+        newDropdowns[i] = "Variable";
+
+        // 👇 Fill Designed / Qualified Tooling column only if updated
         const toolingKey = `cell-${i}-5`; // Adjust if your tooling column index differs
         const currentVal = currentValues[toolingKey];
         if (!currentVal || String(currentVal).trim() === "") {
@@ -1840,7 +2063,6 @@ const handleCmmUpload = async (e) => {
     if (Object.keys(toolingPatch).length) {
       setValues((prev) => ({ ...prev, ...toolingPatch }));
     }
-
   } catch (err) {
     console.error("❌ Error parsing CMM:", err);
     alert(err.message || "Error processing CMM file");
@@ -1849,6 +2071,7 @@ const handleCmmUpload = async (e) => {
     if (e?.target) e.target.value = "";
   }
 };
+
 
 
 
@@ -1932,7 +2155,7 @@ const handlePdfExport = () => {
               return { mode, kind: "eq", threshold: nominal };
           }
 
-          case "range inclusive":
+          case "range inclusion":
               if (minv == null || maxv == null) return { mode, kind: "none" };
               return {
                   mode,
@@ -1954,7 +2177,7 @@ const handlePdfExport = () => {
           case "band":
               return x + EPS >= model.lo && x - EPS <= model.hi;
           case "lte":
-              return x - EPS <= model.threshold;
+              return x + EPS <= model.threshold;
           case "gte":
               return x + EPS >= model.threshold;
           case "eq":
@@ -2017,7 +2240,7 @@ const handlePdfExport = () => {
           case "basic dimension":
               return { toleranceType: "basic dimension", nominal: values[`req-basic-${rowIndex}`] };
 
-          case "range inclusive":
+          case "range inclusion":
               return {
                   toleranceType: "range inclusion",
                   min: values[`req-range-low-${rowIndex}`],
@@ -2241,9 +2464,11 @@ const handlePdfExport = () => {
       "7. Characteristic Designator",
       "8. Requirement",
       "9. Results", // Index 4
-      "10. Tooling",
-      "11. Nonconformance No.",
-      "12. Comments",
+      "10. Designed / Qualified Tooling",
+      "11. Nonconformance Number",
+      "12. Additional Data / Comments",
+      "13. CMM Program ID", // Index 8
+      "14. Geometric Tolerance Zone", // Index 9
   ];
 
   const drawTable = () => {
@@ -2262,13 +2487,15 @@ const handlePdfExport = () => {
       const tableWidth = pageWidth - margin * 2;
       const colWidths = [
           tableWidth * 0.07, // Char. No.
-          tableWidth * 0.15, // Ref Location
-          tableWidth * 0.12, // Characteristic Designator
-          tableWidth * 0.22, // Requirement
-          tableWidth * 0.15, // Results (Index 4)
+          tableWidth * 0.12, // Ref Location
+          tableWidth * 0.10, // Characteristic Designator
+          tableWidth * 0.22, // Requirement (Reduced size)
+          tableWidth * 0.12, // Results (Index 4)
           tableWidth * 0.10, // Tooling
-          tableWidth * 0.09, // Nonconformance
+          tableWidth * 0.08, // Nonconformance
           tableWidth * 0.10, // Comments
+          tableWidth * 0.07, // CMM Program ID (Index 8)
+          tableWidth * 0.04, // Geometric Tolerance Zone (Placeholder size)
       ];
 
       const headerHeight = 12;
@@ -2337,6 +2564,15 @@ const handlePdfExport = () => {
           if (gdtText) {
               requirementText += `\nGD&T: ${gdtText}`;
           }
+          
+          // NEW FIELDS - Dimension, LSL, USL (Now in their own column, but print for safety/reference)
+          const dim = values[`req-gdt-dim-${index}`];
+          const lsl = values[`req-gdt-lsl-${index}`];
+          const usl = values[`req-gdt-usl-${index}`];
+          
+          // The Geometric Tolerance Zone values for the new Column 14 (Index 9)
+          const geometricZoneText = `Dim: ${dim||'-'} LSL: ${lsl||'-'} USL: ${usl||'-'}`;
+
 
           let hasImage = false;
           let gdtSnapshot = null;
@@ -2349,7 +2585,6 @@ const handlePdfExport = () => {
 
           // Result values (Field 9)
           let resultText = secondaryResults[index] || values[`cell-${index}-4`] || "";
-          let resultCellX = margin + colWidths[0] + colWidths[1] + colWidths[2] + colWidths[3];
           
           // Collect all cell texts to determine the max height
           const textLines = [
@@ -2361,6 +2596,8 @@ const handlePdfExport = () => {
               doc.splitTextToSize(values[`cell-${index}-5`] || "", colWidths[5] - 2),   // Tooling
               doc.splitTextToSize(values[`cell-${index}-6`] || "", colWidths[6] - 2),   // Nonconformance
               doc.splitTextToSize(values[`cell-${index}-7`] || "", colWidths[7] - 2),   // Comments
+              doc.splitTextToSize(values[`cell-cmm-program-id-${index}`] || "", colWidths[8] - 2), // CMM Program ID (Index 8)
+              doc.splitTextToSize(geometricZoneText, colWidths[9] - 2), // Geometric Zone (Index 9)
           ];
           
           const cellHeights = textLines.map((lines) => lines.length * 4.5);
@@ -2373,8 +2610,9 @@ const handlePdfExport = () => {
               gdtImageHeight = 20; // safe default
               requirementCellHeight += gdtImageHeight + 2;
           }
+          cellHeights[3] = requirementCellHeight; // Update Height for Requirement
 
-          const rowHeight = Math.max(10, ...cellHeights, requirementCellHeight);
+          const rowHeight = Math.max(10, ...cellHeights);
 
           // Add new page if not enough space
           if (yPos + rowHeight > doc.internal.pageSize.getHeight() - margin) {
@@ -2403,27 +2641,26 @@ const handlePdfExport = () => {
               const textHeightInCell = lines.length * 4.5;
               
               // --- Apply Coloring to Results Column (Index 4) ---
-// Corrected Section in rows.forEach
-if (i === 4) {
-  const { fill: fillRgb, text: textRgb } = getPDFColorCodes(index);
-  
-  // 1. Set fill color and draw the filled rectangle ('F')
-  doc.setFillColor(fillRgb[0], fillRgb[1], fillRgb[2]);
-  doc.rect(xCurrent, cellY, cellWidth, rowHeight, 'F'); 
+              if (i === 4) {
+                  const { fill: fillRgb, text: textRgb } = getPDFColorCodes(index);
+                  
+                  // 1. Set fill color and draw the filled rectangle ('F')
+                  doc.setFillColor(fillRgb[0], fillRgb[1], fillRgb[2]);
+                  doc.rect(xCurrent, cellY, cellWidth, rowHeight, 'F'); 
 
-  // 2. REDRAW THE BORDER (DIVIDER LINES)
-  // Set draw color to black (or your preferred border color) and draw the stroke ('S')
-  doc.setDrawColor(0, 0, 0); // Black borders
-  doc.rect(xCurrent, cellY, cellWidth, rowHeight, 'S'); 
-  
-  // 3. Set text color
-  doc.setTextColor(textRgb[0], textRgb[1], textRgb[2]);
+                  // 2. REDRAW THE BORDER (DIVIDER LINES)
+                  // Set draw color to black (or your preferred border color) and draw the stroke ('S')
+                  doc.setDrawColor(0, 0, 0); // Black borders
+                  doc.rect(xCurrent, cellY, cellWidth, rowHeight, 'S'); 
+                  
+                  // 3. Set text color
+                  doc.setTextColor(textRgb[0], textRgb[1], textRgb[2]);
 
-} else {
-  // All other columns only draw the border
-  doc.rect(xCurrent, cellY, cellWidth, rowHeight);
-  doc.setTextColor(51, 51, 51); // Default text color
-}
+              } else {
+                  // All other columns only draw the border
+                  doc.rect(xCurrent, cellY, cellWidth, rowHeight);
+                  doc.setTextColor(51, 51, 51); // Default text color
+              }
               
               doc.setFontSize(8);
               doc.setFont("helvetica", "normal");
@@ -2483,18 +2720,19 @@ const generateExcel = () => {
   ];
 
   const form3HeaderRow1 = [
-      "Char. No.",
-      "Reference Location",
-      "Characteristic Designator",
-      "Requirement",
+      "5. Char. No.",
+      "6. Reference Location",
+      "7. Characteristic Designator",
+      "8. Requirement",
       "",
       "",
       "",
-      "Bonus Tolerance",
-      "Results",
-      "Designed / Qualified Tooling",
-      "Nonconformance Number",
-      "Comments",
+      "9. Results",
+      "10. Tooling",
+      "11. Nonconformance No.",
+      "12. Comments",
+      "13. CMM Program ID",
+      "14. Geometric Tolerance Zone", // Added new column to Excel export
   ];
 
   const form3HeaderRow2 = [
@@ -2510,6 +2748,7 @@ const generateExcel = () => {
       "",
       "",
       "",
+      "Dimension / LSL / USL", // Added new sub-header
   ];
 
   const form3Data = [
@@ -2534,18 +2773,12 @@ const generateExcel = () => {
               const nominal = values[`req-bilat-nom-${index}`] || "";
               const highTol = values[`req-bilat-high-${index}`] || "";
               const lowTol = values[`req-bilat-low-${index}`] || "";
-
-              // Fix: Declare variables with a wider scope
-              let highTolFormatted = highTol;
-              let lowTolFormatted = lowTol;
-
+              const highTolFormatted = parseFloat(highTol) >= 0 ? `+${highTol}` : highTol;
+              const lowTolFormatted = parseFloat(lowTol) <= 0 ? lowTol : `-${lowTol}`;
               if (nominal) {
-                  highTolFormatted = parseFloat(highTol) >= 0 ? `+${highTol}` : highTol;
-                  lowTolFormatted = parseFloat(lowTol) <= 0 ? lowTol : `-${lowTol}`;
-                  specificationText = `${nominal}\n,${highTolFormatted},${lowTolFormatted}`;
-              } else {
-                  specificationText = `,${highTolFormatted},${lowTolFormatted}`;
+                  specificationText += `${nominal}`;
               }
+              specificationText += `,${highTolFormatted},${lowTolFormatted}`;
           } else if (tolType === "Unilateral Upper") {
               const upper = values[`req-upper-${index}`] || "";
               specificationText = `\u2264 ${upper}`; // Unicode for <=
@@ -2567,10 +2800,18 @@ const generateExcel = () => {
           } else if (typeof gdtValue === "string") {
               gdtText = gdtValue;
           }
+          
+          // Geometric Tolerance Zone Values
+          const dim = values[`req-gdt-dim-${index}`] || "";
+          const lsl = values[`req-gdt-lsl-${index}`] || "";
+          const usl = values[`req-gdt-usl-${index}`] || "";
+          const geometricZoneText = `Dim: ${dim} / LSL: ${lsl} / USL: ${usl}`;
+
 
           const unit = values[`req-units-${index}`] || "";
-          const bonusTolerance = values[`req-bonus-${index}`] || "";
           const combinedCharNo = values[`cell-bubble-${index}`] || "";
+          const cmmProgramId = values[`cell-cmm-program-id-${index}`] || "";
+
 
           return [
               combinedCharNo,
@@ -2580,11 +2821,12 @@ const generateExcel = () => {
               specificationText,
               gdtText,
               unit,
-              bonusTolerance,
               results,
               values[`cell-${index}-5`] || "",
               values[`cell-${index}-6`] || "",
-              values[`cell-${index}-7`] || ""
+              values[`cell-${index}-7`] || "",
+              cmmProgramId,
+              geometricZoneText // New column 14 content
           ];
       })
   ];
@@ -2594,17 +2836,20 @@ const generateExcel = () => {
   const form3Sheet = XLSX.utils.aoa_to_sheet(form3Data);
 
   if (!form3Sheet["!merges"]) form3Sheet["!merges"] = [];
-  form3Sheet["!merges"].push({ s: { r: 0, c: 0 }, e: { r: 0, c: 11 } });
+  form3Sheet["!merges"].push({ s: { r: 0, c: 0 }, e: { r: 0, c: 12 } }); // Expanded merge for title
 
-  form3Sheet["!merges"].push({ s: { r: 1, c: 0 }, e: { r: 2, c: 0 } });
-  form3Sheet["!merges"].push({ s: { r: 1, c: 1 }, e: { r: 2, c: 1 } });
-  form3Sheet["!merges"].push({ s: { r: 1, c: 2 }, e: { r: 2, c: 2 } });
-  form3Sheet["!merges"].push({ s: { r: 1, c: 3 }, e: { r: 1, c: 6 } });
-  form3Sheet["!merges"].push({ s: { r: 1, c: 7 }, e: { r: 2, c: 7 } });
-  form3Sheet["!merges"].push({ s: { r: 1, c: 8 }, e: { r: 2, c: 8 } });
-  form3Sheet["!merges"].push({ s: { r: 1, c: 9 }, e: { r: 2, c: 9 } });
-  form3Sheet["!merges"].push({ s: { r: 1, c: 10 }, e: { r: 2, c: 10 } });
-  form3Sheet["!merges"].push({ s: { r: 1, c: 11 }, e: { r: 2, c: 11 } });
+  // Merge headers for multi-row headers
+  form3Sheet["!merges"].push({ s: { r: 1, c: 0 }, e: { r: 2, c: 0 } }); // Char No
+  form3Sheet["!merges"].push({ s: { r: 1, c: 1 }, e: { r: 2, c: 1 } }); // Ref Location
+  form3Sheet["!merges"].push({ s: { r: 1, c: 2 }, e: { r: 2, c: 2 } }); // Designator
+  form3Sheet["!merges"].push({ s: { r: 1, c: 3 }, e: { r: 1, c: 6 } }); // Requirement Span
+  form3Sheet["!merges"].push({ s: { r: 1, c: 7 }, e: { r: 2, c: 7 } }); // Results
+  form3Sheet["!merges"].push({ s: { r: 1, c: 8 }, e: { r: 2, c: 8 } }); // Tooling
+  form3Sheet["!merges"].push({ s: { r: 1, c: 9 }, e: { r: 2, c: 9 } }); // Nonconformance
+  form3Sheet["!merges"].push({ s: { r: 1, c: 10 }, e: { r: 2, c: 10 } }); // Comments
+  form3Sheet["!merges"].push({ s: { r: 1, c: 11 }, e: { r: 2, c: 11 } }); // CMM Program ID
+  form3Sheet["!merges"].push({ s: { r: 1, c: 12 }, e: { r: 2, c: 12 } }); // Geometric Zone
+
 
   XLSX.utils.book_append_sheet(wb, form1Sheet, "Form 1");
   XLSX.utils.book_append_sheet(wb, form3Sheet, "Form 3");
@@ -2798,9 +3043,12 @@ const generateExcel = () => {
       '10.Designed / Qualified Tooling',
       '11.Nonconformance Number', 
       '12.Additional Data / Comments',
-      '13.CMM Program ID' // âœ… new header added here
+      '13.CMM Program ID', // <-- New position: index 8
+      '14.Geometric Tolerance Zone' // <-- New position: index 9
     ].map((header, i) => {
-      // --- existing logic unchanged ---
+      // --- Existing logic unchanged ---
+      
+      // Update Widths for Requirement (Column 8, index 3)
       if (header === '8.Requirement') {
         return (
           <TableCell
@@ -2809,8 +3057,8 @@ const generateExcel = () => {
               color: 'black',
               fontWeight: 'bold',
               border: '1px solid #ddd',
-              width: "400px",
-              minWidth: "900px",
+              width: "350px", // Reduced width
+              minWidth: "350px", // Reduced minWidth
               textAlign: "center"
             }}
           >
@@ -2821,51 +3069,13 @@ const generateExcel = () => {
         );
       }
 
-      if (header === '5.Char. No.') {
-        return (
-          <TableCell
-            key={i}
-            sx={{
-              color: 'black',
-              fontWeight: 'bold',
-              border: '1px solid #ddd',
-              width: "250px",
-              minWidth: "70px",
-              textAlign: "center"
-            }}
-          >
-            <Typography variant="subtitle1" sx={{ fontWeight: 'bold' }}>
-              {header}
-            </Typography>
-          </TableCell>
-        );
-      }
-
-      if (header === '6.Reference Location') {
-        return (
-          <TableCell
-            key={i}
-            sx={{
-              color: 'black',
-              fontWeight: 'bold',
-              border: '1px solid #ddd',
-              width: "250px",
-              minWidth: "100px",
-              textAlign: "center"
-            }}
-          >
-            <Typography variant="subtitle1" sx={{ fontWeight: 'bold' }}>
-              {header}
-            </Typography>
-          </TableCell>
-        );
-      }
-
+      // Add/Update Widths for the last two new columns (Index 8 and 9)
       if (
         header === '10.Designed / Qualified Tooling' ||
         header === '11.Nonconformance Number' ||
         header === '12.Additional Data / Comments' ||
-        header === '13.CMM Program ID' // âœ… include in this group for consistent styling
+        header === '13.CMM Program ID' || // Index 8
+        header === '14.Geometric Tolerance Zone' // Index 9
       ) {
         return (
           <TableCell
@@ -2874,8 +3084,8 @@ const generateExcel = () => {
               color: 'black',
               fontWeight: 'bold',
               border: '1px solid #ddd',
-              width: "150px",
-              minWidth: "120px",
+              width: header === '14.Geometric Tolerance Zone' ? "200px" : "120px",
+              minWidth: header === '14.Geometric Tolerance Zone' ? "200px" : "120px",
               textAlign: "center"
             }}
           >
@@ -2885,7 +3095,7 @@ const generateExcel = () => {
           </TableCell>
         );
       }
-
+      
       return (
         <TableCell
           key={i}
@@ -2895,19 +3105,22 @@ const generateExcel = () => {
         </TableCell>
       );
     })}
+    <TableCell sx={{ color: 'black', fontWeight: 'bold', border: '1px solid #ddd', width: "50px" }} /> {/* Control column */}
   </TableRow>
 </TableHead>
 
 
 
 <TableBody>
-  {displayedRows.map((row, rowIndex) => {
-    // Calculate the true, global index of the row
+  {/* [CHANGE 2: Change Array size to 10 for columns 5-14 (index 0-9)] */}
+  
+
+  {displayedRows.map((row, rowIndex) => { 
     const trueRowIndex = page * rowsPerPage + rowIndex;
     
     return (
       <TableRow key={row.id}>
-        {Array(8).fill().map((_, colIndex) => {
+        {Array(10).fill().map((_, colIndex) => {
           const renderCell = () => {
             if (colIndex === 0) { 
               return (
@@ -2927,7 +3140,19 @@ const generateExcel = () => {
                 </Box>
               );
             }
-            if (colIndex === 2) {
+            if (colIndex === 1) { // 6. Reference Location
+                return (
+                    <SmartTextField
+                        label=""
+                        name={`cell-${trueRowIndex}-${colIndex}`}
+                        formData={values[`cell-${trueRowIndex}-${colIndex}`] || ''}
+                        setField={handleCellChange}
+                        multiline
+                        rows={2}
+                    />
+                );
+            }
+            if (colIndex === 2) { // 7. Characteristic Designator
               return (
                 <FormControl fullWidth size="small">
                   <Select
@@ -2951,7 +3176,7 @@ const generateExcel = () => {
                 </FormControl>
               );
             }
-            if (colIndex === 3) {
+            if (colIndex === 3) { // 8. Requirement
               return (
                 <Box
                   sx={{
@@ -3093,6 +3318,8 @@ const generateExcel = () => {
                       allowSnapshot
                       sx={{ mt: 1 }}
                     />
+
+                    {/* *** Geometric Tolerance Zone block is REMOVED from here *** */}
                   </Box>
                   {/* Units */}
                   <Box>
@@ -3138,33 +3365,85 @@ const generateExcel = () => {
                   </Select>
                 </FormControl>
               );
-              if (resultsValue[trueRowIndex] === 'Attribute') {
+             if (resultsValue[trueRowIndex] === 'Attribute') {
+                
+                // --- NEW Dynamic Rendering Logic for Attribute/Pass ---
+                const secondaryValue = String(secondaryResults[trueRowIndex] || "");
+                // Matches pure numbers/decimals optionally separated by a single slash
+                const isNumericActual = secondaryValue.match(/^[+-]?\d+(?:\.\d+)?[/]?([+-]?\d+(?:\.\d+)?)*$/); 
+                const actuals = isNumericActual ? secondaryValue.split('/') : [];
+
+                // If actuals array has 1 or 2 purely numerical values, show Pass and the text fields
+                if (actuals.length > 0 && actuals.length <= 2) {
+                    return (
+                        <Box>
+                           {mainDropdown}
+                           <Stack spacing={1} sx={{ mt: 1 }}>
+                               
+                               {/* --- NEW: Display the word 'Pass' in a read-only field --- */}
+                               <SmartTextField
+                                   label="Status"
+                                   name={`attribute-status-${trueRowIndex}`}
+                                   formData="Pass" // Hardcoded to Pass as per logic
+                                   setField={() => {}} // No change allowed
+                                   size="small"
+                                   disabled={true} 
+                                   sx={{
+                                       // Apply styling to make 'Pass' stand out like a success chip
+                                       "& .MuiInputBase-root": { backgroundColor: "#c8e6c9" }, 
+                                       "& .MuiInputBase-input": { fontWeight: "bold" },
+                                   }}
+                               />
+                               
+                               {/* --- Display the numerical measured values --- */}
+                               {actuals.map((val, idx) => (
+                                   <SmartTextField
+                                       key={idx}
+                                       label={`Measured Value ${idx + 1}`}
+                                       name={`attribute-actual-${trueRowIndex}-${idx}`}
+                                       formData={val || ""}
+                                       // Update the secondaryResults string with the new value
+                                       setField={(name, newValue) => {
+                                           const newActuals = [...actuals];
+                                           const currentIdx = parseInt(name.split('-').pop(), 10); 
+                                           newActuals[currentIdx] = String(newValue);
+
+                                           // Re-join as a slash-separated string
+                                           handleSecondaryResultsChange(trueRowIndex, newActuals.join('/'));
+                                       }}
+                                       size="small"
+                                   />
+                               ))}
+                           </Stack>
+                       </Box>
+                    );
+                }
+
+                // Fallback (for non-numerical Attribute/Pass, like "Ra 1.6 Verified" or just "Pass")
                 return (
                   <Box>
                     {mainDropdown}
                     <FormControl fullWidth size="small" sx={{ mt: 1 }}>
-                       <InputLabel id={`attribute-label-${trueRowIndex}`}>Pass/Fail</InputLabel>
-                       <Select
-  labelId={`attribute-label-${trueRowIndex}`}
-  value={secondaryResults[trueRowIndex] || ''}
-  onChange={(e) => handleSecondaryResultsChange(trueRowIndex, e.target.value)}
-  label="Pass/Fail"
-  sx={{
-    ...getAttributeStyleForRow(trueRowIndex),   // âœ… spread, no leading dot
-    color: 'black',
-    '.MuiOutlinedInput-notchedOutline': { borderColor: 'lightgray' },
-    '.MuiSvgIcon-root': { color: 'black' }
-  }}
->
-  <MenuItem value="Pass">Pass</MenuItem>
-  <MenuItem value="Fail">Fail</MenuItem>
-</Select>
-
-
+                      <InputLabel id={`attribute-label-${trueRowIndex}`}>Pass/Fail</InputLabel>
+                      <Select
+                        labelId={`attribute-label-${trueRowIndex}`}
+                        value={secondaryResults[trueRowIndex] || ''}
+                        onChange={(e) => handleSecondaryResultsChange(trueRowIndex, e.target.value)}
+                        label="Pass/Fail"
+                        sx={{
+                            ...getAttributeStyleForRow(trueRowIndex), 
+                            color: 'black',
+                            '.MuiOutlinedInput-notchedOutline': { borderColor: 'lightgray' },
+                            '.MuiSvgIcon-root': { color: 'black' }
+                        }}
+                      >
+                        <MenuItem value="Pass">Pass</MenuItem>
+                        <MenuItem value="Fail">Fail</MenuItem>
+                      </Select>
                     </FormControl>
                   </Box>
                 );
-              } else if (resultsValue[trueRowIndex] === 'Variable') {
+              } else if (resultsValue[trueRowIndex] === 'Variable') { // Starts the next logic block // Starts the next logic block
                 return (
                   <Box>
                     {mainDropdown}
@@ -3211,15 +3490,83 @@ const generateExcel = () => {
                 return mainDropdown;
               }
             }
-            return (
-              <SmartTextField
-                label=""
-                name={`cell-${trueRowIndex}-${colIndex}`}
-                formData={values[`cell-${trueRowIndex}-${colIndex}`] || ''}
-                setField={handleCellChange}
-                multiline={colIndex === 0 || colIndex === 1 || colIndex === 5 || colIndex === 6 || colIndex === 7}
-                rows={colIndex === 7 ? 3 : 2}
-              />
+            if (colIndex >= 5 && colIndex <= 7) { // 10, 11, 12
+                // ... (Existing logic for these columns remains) ...
+                return (
+                    <SmartTextField
+                        label=""
+                        name={`cell-${trueRowIndex}-${colIndex}`}
+                        formData={values[`cell-${trueRowIndex}-${colIndex}`] || ''}
+                        setField={handleCellChange}
+                        multiline
+                        rows={colIndex === 7 ? 3 : 2}
+                    />
+                );
+            }
+            
+            // [CHANGE 5: Add CMM Program ID (Column 13) at colIndex 8]
+            if (colIndex === 8) { 
+                return (
+                    <SmartTextField
+                        label="CMM Program ID"
+                        name={`cell-cmm-program-id-${trueRowIndex}`}
+                        formData={values[`cell-cmm-program-id-${trueRowIndex}`] || ""}
+                        setField={(name, value) =>
+                            setValues((prev) => ({ ...prev, [name]: value }))
+                        }
+                    />
+                );
+            }
+            
+            // [CHANGE 6: Add Geometric Tolerance Zone (Column 14) at colIndex 9]
+            if (colIndex === 9) { 
+                return (
+                    <Box>
+                        <Typography
+                            variant="caption"
+                            sx={{ fontWeight: "bold", display: "block", mb: 0.5, textAlign: "center" }}
+                        >
+                            Nominal / LSL / USL
+                        </Typography>
+                        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5, alignItems: "flex-start" }}>
+                            {/* Dimension Field (Nominal) */}
+                            <SmartTextField
+                                label="Dimension"
+                                name={`req-gdt-dim-${trueRowIndex}`}
+                                formData={values[`req-gdt-dim-${trueRowIndex}`] || ""}
+                                setField={handleCellChange}
+                                sx={{ width: '100%' }}
+                            />
+                            {/* LSL and USL Fields side-by-side */}
+                            <Box sx={{ display: "flex", gap: 1, width: '100%' }}>
+                                <SmartTextField
+                                    label="LSL"
+                                    name={`req-gdt-lsl-${trueRowIndex}`}
+                                    formData={values[`req-gdt-lsl-${trueRowIndex}`] || ""}
+                                    setField={handleCellChange}
+                                />
+                                <SmartTextField
+                                    label="USL"
+                                    name={`req-gdt-usl-${trueRowIndex}`}
+                                    formData={values[`req-gdt-usl-${trueRowIndex}`] || ""}
+                                    setField={handleCellChange}
+                                />
+                            </Box>
+                        </Box>
+                    </Box>
+                );
+            }
+
+            // Fallback for column 1 and 0 is handled above, but include a final robust fallback
+             return (
+                <SmartTextField
+                    label=""
+                    name={`cell-${trueRowIndex}-${colIndex}`}
+                    formData={values[`cell-${trueRowIndex}-${colIndex}`] || ''}
+                    setField={handleCellChange}
+                    multiline
+                    rows={2}
+                />
             );
           };
           return (
@@ -3228,48 +3575,35 @@ const generateExcel = () => {
             </TableCell>
           );
         })}
-       {/* âœ… Add CMM Program ID column here â€” outside the map() */}
-<TableCell sx={{ border: '1px solid #ddd', textAlign: 'center' }}>
-  <SmartTextField
-    label="CMM Program ID"
-    name={`cell-cmm-program-id-${trueRowIndex}`}
-    formData={values[`cell-cmm-program-id-${trueRowIndex}`] || ""}
-    setField={(name, value) =>
-      setValues((prev) => ({ ...prev, [name]: value }))
-    }
-    sx={{ width: 160 }}
-  />
-</TableCell>
-
-{/* Existing delete button column */}
-<TableCell sx={{ border: '1px solid #ddd', textAlign: 'center', whiteSpace: 'nowrap', p: 0.5 }}>
-  <Stack direction="row" spacing={0.5} justifyContent="center" alignItems="center">
-    <IconButton
-      size="small"
-      title="Add row above"
-      onClick={() => addRowAbove(trueRowIndex)}
-      sx={{ color: 'success.main' }}
-    >
-      <ArrowUpwardIcon fontSize="inherit" />
-    </IconButton>
-    <IconButton
-      size="small"
-      title="Add row below"
-      onClick={() => addRowBelow(trueRowIndex)}
-      sx={{ color: 'success.main' }}
-    >
-      <ArrowDownwardIcon fontSize="inherit" />
-    </IconButton>
-    <IconButton
-      onClick={() => deleteRow(trueRowIndex)}
-      size="small"
-      title="Delete row"
-      sx={{ color: 'red' }}
-    >
-      <DeleteIcon />
-    </IconButton>
-  </Stack>
-</TableCell>
+        {/* Existing delete/add button column (now column 15) */}
+        <TableCell sx={{ border: '1px solid #ddd', textAlign: 'center', whiteSpace: 'nowrap', p: 0.5 }}>
+          <Stack direction="row" spacing={0.5} justifyContent="center" alignItems="center">
+            <IconButton
+              size="small"
+              title="Add row above"
+              onClick={() => addRowAbove(trueRowIndex)}
+              sx={{ color: 'success.main' }}
+            >
+              <ArrowUpwardIcon fontSize="inherit" />
+            </IconButton>
+            <IconButton
+              size="small"
+              title="Add row below"
+              onClick={() => addRowBelow(trueRowIndex)}
+              sx={{ color: 'success.main' }}
+            >
+              <ArrowDownwardIcon fontSize="inherit" />
+            </IconButton>
+            <IconButton
+              onClick={() => deleteRow(trueRowIndex)}
+              size="small"
+              title="Delete row"
+              sx={{ color: 'red' }}
+            >
+              <DeleteIcon />
+            </IconButton>
+          </Stack>
+        </TableCell>
       </TableRow>
     );
   })}

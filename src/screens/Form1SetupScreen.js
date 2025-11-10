@@ -734,7 +734,7 @@ if (vendorDigits) {
     data.supplierCode = "";
   }
 }
-  let poMatch = matchField('P.O.no') || matchField('Purchase order numver') || matchField('Purchase order no');
+  let poMatch = matchField('P.O.no') || matchField('Purchase order numver') || matchField('Purchase order no') || matchField('Scheduling Agreement|')|| matchField('Scheduling Agreement') || matchField('Scheduling Agreement| ');
 if (poMatch) {
   // Keep only digits
   data.purchaseOrderNumber = poMatch.replace(/\D/g, '');

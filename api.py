@@ -1018,6 +1018,8 @@ def parse_manual_inspection():
 
     auto_pass = {}
     auto_tooling = {}  # NEW: feature key -> instrument/gauge text
+    auto_actuals = {}
+    auto_remarks = {}
 
     # column aliases
     FEATURE_ALIASES = [
@@ -1040,6 +1042,15 @@ def parse_manual_inspection():
         "gauge / instrument", "gauge/instrument",
         "instrument", "gauge"
     ]
+    REMARKS_ALIASES = [		
+        "remarks",
+        "remark",
+        "notes",
+        "note",
+        "additional data",
+        "comments",
+        "comment"		
+    ]
 
     for f in files:
         try:
@@ -1059,6 +1070,7 @@ def parse_manual_inspection():
             actual_col     = _use_col(df, ACTUAL_ALIASES)   # read but not used by rule
             status_col     = _use_col(df, STATUS_ALIASES)
             instrument_col = _use_col(df, INSTRUMENT_ALIASES)  # may be None if absent
+            remarks_col    = _use_col(df, REMARKS_ALIASES)
 
             if not feature_col or not actual_col or not status_col:
                 continue
@@ -1068,6 +1080,18 @@ def parse_manual_inspection():
                 feat_key = _use_norm_feature_no(feat_raw)
                 if not feat_key:
                     continue
+
+                # NEW: Read raw actual value and filter for purely numerical results
+                actual_raw = row.get(actual_col)
+                actual_value_clean = ""
+                s_raw = str(actual_raw or "").strip()
+                
+                # Filter: Must not contain letters (case-insensitive) but can contain digits, dots, slashes, or signs
+                if s_raw and not re.search(r"[a-z]", s_raw, re.I):
+                    # Final check to ensure it looks like a number or a number/number pattern
+                    if re.fullmatch(r"^[+-]?\d+(?:\.\d+)?[/]?([+-]?\d+(?:\.\d+)?)*$", s_raw):
+                         actual_value_clean = s_raw
+                # --- END NEW FILTER ---
 
                 # keep reading 'actual' for future-proofing (not used in rule)
                 # actual = str(row.get(actual_col, "") or "").lower().strip()
@@ -1095,11 +1119,21 @@ def parse_manual_inspection():
                             tool_text = str(row.get(instrument_col, "") or "").strip()
                             if tool_text:
                                 auto_tooling[key_variant] = tool_text
-
+                                
+                        # NEW: capture clean numerical actuals (first non-empty wins)
+                        if actual_value_clean and key_variant not in auto_actuals:
+                            auto_actuals[key_variant] = actual_value_clean
+                            
+                        if remarks_col is not None and key_variant not in auto_remarks:
+                            remarks_text = str(row.get(remarks_col, "") or "").strip()
+                            if remarks_text:
+                                auto_remarks[key_variant] = remarks_text
     return jsonify({
         "ok": True,
         "auto_pass_features": auto_pass,
-        "auto_tooling": auto_tooling  # NEW
+        "auto_tooling": auto_tooling,
+        "auto_actuals": auto_actuals ,# NEW
+        "auto_remarks": auto_remarks
     })
 
 
